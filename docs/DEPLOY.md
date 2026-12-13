@@ -250,8 +250,8 @@ Check (over ssh, read-only: its hostname and Tailscale address, what NUauto has 
 <ssh name> [<folder>]`) -> Use this homelab (fills the server fields) -> restart NUauto -> Set it up: a terminal window
 running `nuauto onboard homelab-setup`, which asks before each of its 8 steps (y / skip / quit; safe to run again; sudo
 asks for the homelab's password in that window, NUauto never sees it): 1 push code, settings, resume, tokens; 2 uv, the
-venv, Playwright's Firefox; 3 copy data/; 4 client_secret.json; 5 Claude Code installed and started once (log in,
-trust the folder, /exit); 6 the NUworks session; 7 the units (daily, weekly, intern, web, plus deploy and assist when
+venv, Playwright's Firefox; 3 copy data/; 4 client_secret.json; 5 Claude Code installed and started twice (log in,
+trust NUauto's folder, /exit; then trust ~/nuauto-notes, /exit); 6 the NUworks session; 7 the units (daily, weekly, intern, web, plus deploy and assist when
 on) and lingering; 8 the assistant's tools (remote_assist only). Then check: Settings > Status, or `nuauto doctor`.
 By hand:
 1. Linux with systemd; `ssh homelab` works from the laptop with a key (BatchMode).

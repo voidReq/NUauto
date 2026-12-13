@@ -144,6 +144,36 @@ try:
 finally:
     config.STATE_DIR = real_state
 claude_json(trusted(True))
+# a trusted parent folder covers it (Claude Code: trusting a folder covers everything below it)
+claude_json(trusted(True, os.path.dirname(os.path.realpath(config.STATE_DIR))))
+assert only(run(), "WARN") == []
+claude_json({"projects": {os.path.dirname(os.path.realpath(config.STATE_DIR)): {"hasTrustDialogAccepted": False},
+                          os.path.realpath(config.STATE_DIR): {"hasTrustDialogAccepted": True}}})
+assert only(run(), "WARN") == []  # a refused parent doesn't undo the folder's own Yes
+claude_json({"projects": []})  # not an object: no trust, no crash
+assert len(only(run(), "WARN")) == 1
+
+# ---- the writeups' copy (~/nuauto-notes): the sessions add it (--add-dir), so Claude Code asks at every one until trusted
+NOTES = tempfile.mkdtemp(prefix="nuauto-test-notes-")
+real_notes, real_writeups = config.NOTES_COPY_DIR, config.ASSIST_WRITEUPS
+config.NOTES_COPY_DIR, config.ASSIST_WRITEUPS = NOTES, [os.path.join(NOTES, "projects")]
+try:
+    claude_json(trusted(True))
+    warns = only(run(), "WARN")
+    assert len(warns) == 1 and NOTES in warns[0] and "every assistant session" in warns[0], warns
+    assert not any("trust" in m for m in only(run(), "FAIL"))
+    claude_json({"projects": {os.path.realpath(config.STATE_DIR): {"hasTrustDialogAccepted": True},
+                              os.path.realpath(NOTES): {"hasTrustDialogAccepted": True}}})
+    assert only(run(), "WARN") == []
+    claude_json(trusted(True, os.path.realpath(NOTES)))  # notes trusted, NUauto's folder not: only that one
+    warns = only(run(), "WARN")
+    assert len(warns) == 1 and config.STATE_DIR in warns[0] and NOTES not in warns[0], warns
+    config.ASSIST_WRITEUPS = []  # no writeups: nothing is added, nothing to ask
+    claude_json(trusted(True))
+    assert only(run(), "WARN") == []
+finally:
+    config.NOTES_COPY_DIR, config.ASSIST_WRITEUPS = real_notes, real_writeups
+claude_json(trusted(True))
 
 # ---- the review page: port 8766 on web_listen_host
 if PORT_FREE:

@@ -2590,10 +2590,12 @@ def homelab_post(body):
                          config.self_cmd("onboard", "homelab-deploy", "on" if on else "off", repo), browser=False,
                          on_done=lambda t: APP.run_now(["homelab"]))
         return {"task": task.view()}
-    if a == "claude":
-        there = f"cd {shlex.quote(config.SERVER_DIR)} && export PATH=$HOME/.local/bin:$PATH && claude"
+    if a == "claude":  # NUauto's folder (the sessions start there), then your writeups' copy (they add it: --add-dir)
+        there = (f"cd {shlex.quote(config.SERVER_DIR)} && export PATH=$HOME/.local/bin:$PATH && claude && "
+                 'mkdir -p "$HOME/nuauto-notes" && chmod 700 "$HOME/nuauto-notes" && cd "$HOME/nuauto-notes" && claude')
         return open_terminal(f"ssh -t {shlex.quote(config.SERVER)} {shlex.quote(there)}",
-                             "Claude Code on the homelab: log in if it asks, answer Yes to trust the folder, then type /exit.")
+                             "Claude Code on the homelab, twice: log in if it asks, answer Yes to trust the folder "
+                             "(NUauto's, then your writeups' copy), then type /exit each time.")
     raise Refused("Unknown homelab action.")
 
 

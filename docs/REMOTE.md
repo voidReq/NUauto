@@ -64,9 +64,11 @@ TURN IT ON (once; the laptop's Settings > Homelab > Set it up does all of this: 
 2. Homelab, the browser tool's own Firefox (its version, next to the update's):
      npx -y -p @playwright/mcp@0.0.82 playwright install firefox
    (assist.MCP_PACKAGE: change the version here too when that pin changes.)
-   And once, so Claude Code trusts the folder the sessions start in (the page can't answer that question):
+   And once, so Claude Code trusts the folder the sessions start in and your writeups' copy they add (--add-dir); an
+   untrusted one stops every session at "Is this a directory you trust?", which the page can't answer:
      ssh -t homelab 'cd ~/projects/auto && claude'     -> "Yes, I trust this folder", then /exit
-     (or the laptop's Settings > Homelab > Log in to Claude there)
+     ssh -t homelab 'mkdir -p ~/nuauto-notes && cd ~/nuauto-notes && claude'     -> the same
+     (or the laptop's Settings > Homelab > Log in to Claude there: both, one after the other)
 3. Turn it on: the laptop's Settings > Homelab > NUauto on your homelab (Its page; Its assistant), or setup's Homelab
    step, or "remote_app" / "remote_assist": true in local_config.json (laptop). The GUI pushes it to the homelab and
    restarts nuauto-web (remote_changed); Settings > Status then checks what the homelab still needs (the tools above,

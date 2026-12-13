@@ -931,10 +931,12 @@ def homelab_setup():
     if os.path.exists(client) and _ask("4. Copy your Google client (local/client_secret.json, mode 600) there."):
         sync._run(sync.RSYNC + [client, f"{sync.REMOTE}/local/client_secret.json"], "copy the Google client")
         sync.lock_remote_local()
-    if _ask("5. Claude Code there: installed for your user if missing, then started once, so you log in and trust "
-            "the folder (in Claude: log in if it asks, answer Yes to trust the folder, then type /exit)."):
+    if _ask("5. Claude Code there: installed for your user if missing, then started twice, so you log in and trust "
+            "NUauto's folder and your writeups' copy (~/nuauto-notes; the assistant's sessions add it) (in Claude: log "
+            "in if it asks, answer Yes to trust the folder, then type /exit; both times)."):
         run(f"export PATH=\"$HOME/.local/bin:$PATH\"; (command -v claude >/dev/null || curl -fsSL "
-            f"https://claude.ai/install.sh | bash) && cd {q(folder)} && claude", tty=True)
+            f"https://claude.ai/install.sh | bash) && cd {q(folder)} && claude && mkdir -p \"$HOME/nuauto-notes\" && "
+            "chmod 700 \"$HOME/nuauto-notes\" && cd \"$HOME/nuauto-notes\" && claude", tty=True)
     if os.path.exists(config.COOKIES_PATH) and _ask("6. Copy your NUworks session there (the browser profile)."):
         sync.push_session()
     elif not os.path.exists(config.COOKIES_PATH):
