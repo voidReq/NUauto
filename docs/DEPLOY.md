@@ -73,7 +73,9 @@ Unit files live in this repo (deploy/systemd/) and are installed in ~/.config/sy
     other runs kept for it (daily.later -> data/later.json: applications recorded from NUworks, approved internships
     now closed, deploys), Week (this week's count, the total, Approved waiting), Wrong (this run stopped, the sheet
     can't be read, the Google login runs out), and NUauto's page when there is one. Co-op updates off: no co-op part of
-    New or Closing soon, no To do, Withdraw or Week (daily.COOP_LINES); nothing left = no message.
+    New or Closing soon, no To do, Withdraw or Week (daily.COOP_LINES); with internships on, "Internships: N sent in
+    the last 7 days · N in all · N interviews · N Approved waiting" in Week's place (daily.intern_line); nothing left =
+    no message.
   - a problem when it happens (daily.alert: a run that stopped, a login to renew, the sheet unreadable, a crash): the
     same title at most once a day (data/told.json, TELL_AGAIN), so the 2-hourly internship update failing the same way
     is told once. The morning run's own problems go in the morning message instead (daily.QUIET).

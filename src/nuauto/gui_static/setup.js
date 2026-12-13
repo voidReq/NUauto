@@ -234,6 +234,9 @@
           if (await post({ action: "prefs_save", prefs: collect() }, "Preferences saved.")) redraw();
         };
         const field = (label, help, node) => el("label", { class: "field" }, label, help ? el("span", { class: "muted small", text: help }) : null, node);
+        // co-op updates off (Settings > Jobs): the NUworks term fields fold away (still saved with the rest)
+        const coopFold = (nodes) => S.state && S.state.coop_updates === false ? [el("details", { testid: "pref-coop-term" },
+          el("summary", { text: `Co-op term: ${p.term || "none"} (co-op updates are off)` }), ...nodes)] : nodes;
         const study = el("div", { class: "seg wrap", role: "group", "aria-label": "What you study", testid: "pref-field" },
           ...Object.entries(FIELDS).map(([k, x]) => el("button", { type: "button", "aria-pressed": String(p.field === k), testid: `pref-field-${k}`,
             text: x.label, onclick: () => pick(k) })));
@@ -243,11 +246,12 @@
           field("What do you study?", "Fills in starting values for the rest (you can change them): who you are and the roles for Claude, the words in your major's name, and the kinds of work.", study),
           el("div", { class: "grid2" },
             el("div", { class: "stack" },
-              field("Co-op term", "As NUworks names it.", el("div", { class: "stack" }, termSel, el("div", { class: "row" }, input("term", { placeholder: "2027 - Spring" }),
-                el("button", { class: "btn small", text: "Read the list from NUworks", testid: "pref-terms-read",
-                  onclick: () => post({ action: "terms_read" }).then((r) => { if (r && r.task) { S.task = r.task; S.taskLog = []; S.taskAfter = 0; pollState(); } }) })))),
-              s.data.terms_error ? el("div", { class: "note warn small", text: s.data.terms_error }) : null,
-              field("Term ID", "NUworks' ID for that term (filled in when you pick from the list).", input("term_id")),
+              ...coopFold([
+                field("Co-op term", "As NUworks names it.", el("div", { class: "stack" }, termSel, el("div", { class: "row" }, input("term", { placeholder: "2027 - Spring" }),
+                  el("button", { class: "btn small", text: "Read the list from NUworks", testid: "pref-terms-read",
+                    onclick: () => post({ action: "terms_read" }).then((r) => { if (r && r.task) { S.task = r.task; S.taskLog = []; S.taskAfter = 0; pollState(); } }) })))),
+                s.data.terms_error ? el("div", { class: "note warn small", text: s.data.terms_error }) : null,
+                field("Term ID", "NUworks' ID for that term (filled in when you pick from the list).", input("term_id"))]),
               field("Your year", "", year),
               field("Graduation year", "", input("grad_year", { type: "number" })),
               field("Words in your major's name", "Comma-separated. A job for majors without them is flagged, not dropped.",

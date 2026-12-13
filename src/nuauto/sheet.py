@@ -122,6 +122,25 @@ def week_count(dates, today=None):
     return sum(1 for d in dates if first <= d <= today)
 
 
+INTERVIEWED = ("Interview", "Interview 2", "Accepted")  # had an interview (an accepted one too; insights.INTERVIEWED)
+
+
+def tab_summary(rows, today=None):
+    """A sheet tab at a glance (the Other jobs tab's internships: Today's card, the morning message; no cap there): sent
+    rows (SENT), sent in the last 7 days (by their Date), interviews (INTERVIEWED), Approved rows waiting."""
+    today = today or date.today()
+
+    def recent(r):
+        try:
+            return 0 <= (today - datetime.strptime(r.date, DATE_FMT).date()).days <= 6
+        except ValueError:
+            return False
+    sent = [r for r in rows or [] if r.status in SENT]
+    return {"sent": len(sent), "week": sum(1 for r in sent if recent(r)),
+            "interviews": sum(1 for r in sent if r.status in INTERVIEWED),
+            "approved": sum(1 for r in rows or [] if r.status == "Approved")}
+
+
 APPLICATIONS = "applications.json"  # data/: what NUworks said about each sent row (jobs.check_applications)
 
 

@@ -592,6 +592,12 @@ screens.home = (view) => {
         el("ul", { class: "list" }, ...problems.map((c) => el("li", {}, el("div", { class: "what" },
           el("span", { class: `chip ${c.status}`, text: c.title }), " ", el("span", { text: c.detail })), fixButton(c, "btn small primary"))))) : null,
       el("div", { class: "grid2" },
+        // internships first: their tab at a glance (no weekly limit there) instead of the co-ops' week
+        iFocus ? el("div", { class: "card", testid: "intern-glance" }, el("h2", { text: `${ii.term} internships` }),
+          !ii.rows ? el("p", { class: "muted", text: "Reading your sheet…" }) : [
+            el("div", { class: "big" }, `${ii.sent} `, el("span", { class: "muted small", text: `sent · ${ii.week} in the last 7 days` })),
+            el("p", { class: "small muted", testid: "intern-glance-line",
+              text: `${plural(ii.interviews, "interview")} · ${ii.approved} approved waiting · no weekly limit` })]) :
         el("div", { class: "card", testid: "week" }, el("h2", { text: "This week" }),
           el("div", { class: "big" }, `${w.applied} `, el("span", { class: "muted small", text: `of ${w.max} applied ${w.label}` })),
           el("div", { class: "bar" + (w.applied >= w.max ? " full" : "") }, el("span", { style: null, testid: "week-bar" })),
@@ -761,9 +767,10 @@ screens.review = async (view) => {
     el("button", { "aria-pressed": String(mode === "rate"), testid: "mode-rate", text: "Rate only", onclick: () => setMode("rate") }));
   // where the jobs come from: only there when internships are on; the choice is remembered for the session.
   // "wrap": below ~360 px the two buttons stack instead of breaking a label in the middle
+  const sources = [["nuworks", "NUworks co-ops"], ["intern", `${interns.term} internships`]];
+  if (internFocus()) sources.reverse();  // internships first: their button first too (as Apply's tabs and Insights)
   const sourceSeg = interns.on ? el("div", { class: "seg wrap", role: "group", "aria-label": "Source" },
-    el("button", { "aria-pressed": String(source === "nuworks"), testid: "source-nuworks", text: "NUworks co-ops", onclick: () => setSource("nuworks") }),
-    el("button", { "aria-pressed": String(source === "intern"), testid: "source-intern", text: `${interns.term} internships`, onclick: () => setSource("intern") })) : null;
+    ...sources.map(([k, t]) => el("button", { "aria-pressed": String(source === k), testid: `source-${k}`, text: t, onclick: () => setSource(k) }))) : null;
   // search: words or "quoted phrases" (all must appear in the posting), skill:, tag:, featured (searchTerms), and/or one kind of work
   const search = el("input", { type: "search", class: "grow", testid: "review-search", value: q, placeholder: SEARCH_HINT, "data-find": true,
     "aria-label": "Search the jobs to review" });
@@ -2017,7 +2024,8 @@ screens.insights = async (view) => {
     const g = d.view, p = g.pay, intern = d.source === "intern", ii = d.internships;  // ii: internships on (its term)
     source = d.source;
     const sources = ii ? el("div", { class: "seg", role: "group", "aria-label": "Which jobs", testid: "ins-source" },
-      ...[["nuworks", "NUworks co-ops"], ["intern", `${ii.term} internships`]].map(([k, t]) => el("button", { "aria-pressed": String(source === k),
+      ...(internFocus() ? [["intern", `${ii.term} internships`], ["nuworks", "NUworks co-ops"]] :
+        [["nuworks", "NUworks co-ops"], ["intern", `${ii.term} internships`]]).map(([k, t]) => el("button", { "aria-pressed": String(source === k),
         testid: `ins-source-${k}`, text: t, onclick: async () => { source = k; sessionStorage.setItem("insightsSource", k); if (await load()) draw(); } }))) : null;
     const sets = el("div", { class: "seg wrap", role: "group", "aria-label": "Which set of jobs", testid: "ins-sets" },
       ...d.sets.map((x) => el("button", { "aria-pressed": String(pick === x.key), testid: `ins-${x.key}`, text: `${x.label} (${x.count})`,
@@ -2399,11 +2407,13 @@ screens.settings = async (view) => {
             toast("Checking…"); setTimeout(pollHealth, 1500); setTimeout(pollHealth, 6000); } })), healthList),
         loginsCard()];
     },
-    jobs: () => [
-      el("div", { class: "card stack", testid: "prefs-settings" }, el("h2", { text: "What you're looking for" }),
+    jobs: () => {
+      const prefs = el("div", { class: "card stack", testid: "prefs-settings" }, el("h2", { text: "What you're looking for" }),
         el("p", { class: "small muted", text: "Your term and year, the match a job needs to enter your pool, and the kinds of work with their ranking bonuses. Saving rebuilds your pool at once." }),
-        stepBody("preferences")),
-      coopCard(), internCard()],
+        stepBody("preferences"));
+      // co-op updates off: the two switches first (the preferences below still rank your internships)
+      return d.coop_updates === false ? [coopCard(), internCard(), prefs] : [prefs, coopCard(), internCard()];
+    },
     applying: () => [applyingCard(), filesCard()],
     assistant: () => [assistantCard(),
       // Bitwarden unlocks in a terminal window on the laptop: its card is the laptop's only

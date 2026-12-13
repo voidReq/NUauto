@@ -377,21 +377,23 @@ def other_rows():
 
 
 COOP_LINES = {"todo", "withdraw", "week"}  # the morning message's lines left out when co-op updates are off
+INTERN_LINES = {"interns"}                 # ...and the one that takes Week's place then
 
 
 def morning(rows, pool, now=None, other=None, coops=True):
     """The one message a day (since 2026-10-26: before, each of these was a message of its own, several a day). Short:
     a line for each thing that applies: new jobs, what closes, what only you can do, what to withdraw, what was recorded
     or updated, this week's count, what is wrong. rows: None when the sheet can't be read; other: the Other jobs
-    tab's. coops False (co-op updates off): no co-op lines (COOP_LINES, and the co-ops' part of New and Closing soon);
-    "" when no line is left."""
+    tab's. coops False (co-op updates off): no co-op lines (COOP_LINES, and the co-ops' part of New and Closing soon),
+    the internships' own line instead (INTERN_LINES); "" when no line is left."""
     now = now or datetime.now()
     lines = []
     for name, fn in [("new", lambda: new_line(now, coops)),
                      ("closing", lambda: closing_line(rows if coops else None, pool if coops else [], now.date(), other)),
                      ("todo", lambda: todo_line(rows)), ("withdraw", lambda: withdraw_line(rows)),
-                     ("later", later_lines), ("week", lambda: week_line(rows)), ("wrong", lambda: wrong_line(rows))]:
-        if not coops and name in COOP_LINES:
+                     ("later", later_lines), ("week", lambda: week_line(rows)), ("interns", lambda: intern_line(other)),
+                     ("wrong", lambda: wrong_line(rows))]:
+        if name in (COOP_LINES if not coops else INTERN_LINES):
             continue
         try:
             got = fn()
@@ -505,6 +507,18 @@ def week_line(rows):
     week, total = sheet.check_limits_safe(rows)
     waiting = sum(1 for r in rows if r.status == "Approved")
     return f"Week: {week}/{sheet.max_per_week()} applied · total {total}/{sheet.MAX_TOTAL} · {waiting} Approved waiting"
+
+
+def intern_line(other):
+    """Co-op updates off: the internships' line in Week's place (the Other jobs tab: no limit there): sent in the last
+    7 days, in all, interviews, Approved waiting for the assistant. None when internships are off (other None)."""
+    from nuauto import sheet
+    if other is None:
+        return None
+    s = sheet.tab_summary(other)
+    return (f"Internships: {s['week']} sent in the last 7 days · {s['sent']} in all"
+            + (f" · {s['interviews']} interview{'s' if s['interviews'] != 1 else ''}" if s["interviews"] else "")
+            + f" · {s['approved']} Approved waiting")
 
 
 FIX = {"nuworks_login": "run `nuauto login` on the laptop", "claude": "run `claude auth login` on {where}",
