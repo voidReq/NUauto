@@ -114,6 +114,13 @@ jobs.save("last_run.json", {"time": datetime.now().isoformat(timespec="minutes")
 assert one(health.updates).detail.startswith("Last check"), one(health.updates)  # went fine: the scan counts again
 jobs.save("last_run.json", {"ok": False})  # unreadable record: ignored, never a crash
 assert one(health.updates).detail.startswith("Last check")
+# co-op updates off (Settings > Jobs; local_config "coop_updates" false): New jobs is off, never stale or stopped
+stopped("nuworks_login", "NUworks needs you to log in")
+write("local_config.json", '{"coop_updates": false}', 0o644)
+c = one(health.updates)
+assert c.status == "off" and "Co-op updates are off" in c.detail and not c.fix, c
+write("local_config.json", "{}", 0o644)
+assert one(health.updates).status == "fail"
 os.remove(os.path.join(config.DATA_DIR, "last_run.json"))
 config.HAS_SERVER = False
 

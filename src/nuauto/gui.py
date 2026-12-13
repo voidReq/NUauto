@@ -691,6 +691,7 @@ def state():
         "homelab_link": link_state(),     # (laptop) this app's link to it: start there, its sessions, its runs
         "commit": code_commit(),          # which code this machine runs (both pages show it)
         "internships": {"on": intern.ENABLED, "term": intern.TERM, "review": intern_count()},
+        "coop_updates": config.coop_updates(),  # off: Today's update button and line say so (Settings > Jobs)
         "assistants": sessions,
         "mode": "homelab" if config.HAS_SERVER else "local", "setup_needed": setup_needed(),
         "rows_loaded": rows is not None, "rows_at": APP.rows_at, "sheet_version": APP.sheet_version, "rows_error": APP.rows_error, "week": week_info(rows),
@@ -2036,6 +2037,7 @@ def settings_get():
     cfg = read_local()
     return {"settings": {k: cfg.get(k, [] if k in LIST_SETTINGS else "") for k in PUBLIC_SETTINGS},
             "assist_slots": assist.slots(), "assist_discord": daily.assistant_discord_on(), "internships": onboard.internships_info(),
+            "coop_updates": config.coop_updates(),
             "gmail": {"ready": mail.ready(), "days_left": mail.days_left() if mail.ready() else None},
             "max_per_week": sheet.max_per_week(), "max_per_week_ceiling": sheet.MAX_PER_WEEK_CEILING,
             "resume_label": health.resume_label(), "discord": os.path.exists(config.DISCORD_WEBHOOK_PATH),
@@ -2182,6 +2184,10 @@ def settings_put(body):
             updates[key] = [p.strip() for p in paths if p.strip()]
     if "internships" in body:
         updates["internships"] = internships_setting(body["internships"])
+    if "coop_updates" in body:  # the update's NUworks scan and applications check (daily.py): off once you have your co-op
+        if not isinstance(body["coop_updates"], bool):
+            raise Refused("Co-op updates: on or off.")
+        updates["coop_updates"] = body["coop_updates"]
     if "web_base_url" in body:  # the Mark-done page's public address (your tunnel to the homelab; docs/DEPLOY.md)
         url = str(body["web_base_url"] or "").strip().rstrip("/")
         if url and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~/-]*)?", url):
@@ -2267,8 +2273,8 @@ def settings_put(body):
         import importlib
         from nuauto import intern
         importlib.reload(intern)
-    # what the homelab runs by itself (its page, its assistant, the internship updates, the Mark-done page): sent now
-    homelab_keys = remote_keys | ({"internships", "web_base_url", "assist_slots", "assist_discord"} & set(updates))
+    # what the homelab runs by itself (its page, its assistant, the co-op and internship updates, the Mark-done page): sent now
+    homelab_keys = remote_keys | ({"internships", "coop_updates", "web_base_url", "assist_slots", "assist_discord"} & set(updates))
     if homelab_keys:
         remote_changed(old_remote, restart="web_base_url" in updates and updates["web_base_url"] != old.get("web_base_url", ""))
     APP.run_now(["quick", "bitwarden"] if {"password_manager"} & set(updates) else ["quick"])

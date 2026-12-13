@@ -381,6 +381,12 @@ try:
     assert json.load(open(local_config))["assist_discord"] is False
     post("/api/settings", {"assist_discord": "no"}, expect=409)
     assert post("/api/settings", {"assist_discord": True})["assist_discord"] is True
+    # Settings > Jobs > Co-op updates: on until switched off; off = Today's New jobs check and update line say so
+    assert get("/api/settings")["coop_updates"] is True and get("/api/state")["coop_updates"] is True
+    assert post("/api/settings", {"coop_updates": False})["coop_updates"] is False
+    assert json.load(open(local_config))["coop_updates"] is False and get("/api/state")["coop_updates"] is False
+    post("/api/settings", {"coop_updates": "off"}, expect=409)
+    assert post("/api/settings", {"coop_updates": True})["coop_updates"] is True
     for bad in ("http://x.example", "nope", "https://x example"):
         post("/api/settings", {"web_base_url": bad}, expect=409)
     assert post("/api/settings", {"web_base_url": "https://mark.example.com/"})["settings"]["web_base_url"] == "https://mark.example.com"
@@ -1576,6 +1582,22 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
         assert page.locator("[data-testid=pm-install]").count() == 0
         assert json.load(open(local_config))["password_manager"] == ""
         page.wait_for_selector("[data-testid=health-bitwarden]", state="detached", timeout=20000)
+        # Settings > Jobs > Co-op updates: Turn off saves it; Today says so, its button checks the internships only (the
+        # demo has them on); Turn on again
+        page.click("[data-testid=settings-tab-jobs]")
+        page.wait_for_selector("[data-testid=coop-settings]")
+        assert page.inner_text("[data-testid=coop-status]") == "on"
+        page.click("[data-testid=coop-toggle]")
+        page.wait_for_selector("[data-testid=coop-toggle]:has-text('Turn on')")
+        assert page.inner_text("[data-testid=coop-status]") == "off" and json.load(open(local_config))["coop_updates"] is False
+        page.click("[data-testid=nav-home]")
+        page.wait_for_selector("[data-testid=update-line]:has-text('Co-op updates are off')", timeout=20000)
+        assert page.inner_text("[data-testid=btn-update]") == "Check for new internships now"
+        page.click("[data-testid=nav-settings]")
+        page.click("[data-testid=settings-tab-jobs]")
+        page.click("[data-testid=coop-toggle]")
+        page.wait_for_selector("[data-testid=coop-toggle]:has-text('Turn off')")
+        assert json.load(open(local_config))["coop_updates"] is True
         page.click("[data-testid=settings-tab-app]")
         page.click("[data-testid=btn-quit]")
         page.click("[data-testid=confirm-yes]")

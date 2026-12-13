@@ -220,7 +220,8 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_answers   answers.py, apply.fill_extra_fields (a local form), JsonIO, json_ui_allowed
   test_browser   domain lock, goto retry, profile lock
   test_demo      the real apply.py on demo mode's fake pages (stops, cap, Ctrl+C, GUI gone, CLAUDECODE refusals)
-  test_daily     daily.py's morning message, alerts once a day, Claude errors, the applications check
+  test_daily     daily.py's morning message, alerts once a day, Claude errors, the applications check, co-op updates off (NUworks
+                 never opened)
   test_web       Mark-done links (signatures; GET never changes the sheet)
   test_deploy    deploy.py on a throwaway git repo
   test_doctor_remote   doctor.check_remote_assist          test_health   health.py's checks

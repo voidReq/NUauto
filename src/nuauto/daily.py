@@ -203,33 +203,45 @@ def step(fn, *args):
 
 
 def main():
-    """The scan and the applications check, then (morning run) the morning message. A failed scan still sends it, from
-    the sheet and the last saved pool."""
+    """The co-op update (coop_update), then (morning run) the morning message, then the internships. A failed scan still
+    sends the message, from the sheet and the last saved pool. Co-op updates off (config.coop_updates): NUworks is not
+    opened at all and the message has no co-op lines; the internships go on as usual."""
     before = {r["id"] for r in jobs.load("pool.json", [])}
     STOPPED.clear()
     is_morning = datetime.now().hour < 12  # the one message a day, with the morning run: it carries this run's problems
-    if is_morning:
-        QUIET.append(True)
-    try:
+    coops = config.coop_updates()
+    code = 0
+    if not coops:
+        log("co-op updates are off (Settings > Jobs): NUworks not checked")
+    else:
+        if is_morning:
+            QUIET.append(True)
         try:
-            code = scan(before)
-        except Exception as e:  # e.g. NUworks too slow, or the browser profile is busy because apply.py is running
-            traceback.print_exc()
-            what = f"{type(e).__name__}: {str(e)[:150]}"
-            # Playwright's TimeoutError: a NUworks page did not load (Claude's calls time out as TimeoutExpired)
-            stop("nuworks" if type(e).__name__ == "TimeoutError" else "failed", "NUauto: daily update failed", what,
-                 said="NUworks did not load in time" if type(e).__name__ == "TimeoutError" else what[:120])
-            code = 1
-        try:
-            applications()
-        except Exception as e:  # never stops the morning message
-            log(f"applications check failed: {type(e).__name__}: {str(e)[:150]}")
-    finally:
-        QUIET.clear()
+            code = coop_update(before)
+        finally:
+            QUIET.clear()
     if is_morning:
-        reminders(before, ok=code == 0)
+        reminders(before, ok=code == 0, coops=coops)
     code = internships() or code
     record_run(code)
+    return code
+
+
+def coop_update(before):
+    """The scan, then the applications check. Returns 0, or 1 if the scan stopped (already told)."""
+    try:
+        code = scan(before)
+    except Exception as e:  # e.g. NUworks too slow, or the browser profile is busy because apply.py is running
+        traceback.print_exc()
+        what = f"{type(e).__name__}: {str(e)[:150]}"
+        # Playwright's TimeoutError: a NUworks page did not load (Claude's calls time out as TimeoutExpired)
+        stop("nuworks" if type(e).__name__ == "TimeoutError" else "failed", "NUauto: daily update failed", what,
+             said="NUworks did not load in time" if type(e).__name__ == "TimeoutError" else what[:120])
+        code = 1
+    try:
+        applications()
+    except Exception as e:  # never stops the morning message
+        log(f"applications check failed: {type(e).__name__}: {str(e)[:150]}")
     return code
 
 
@@ -335,15 +347,20 @@ def scan(before):
     return 0
 
 
-def reminders(before, ok):
-    """The morning message. After a good scan, first records jobs applied to by hand (needs the fresh list)."""
+def reminders(before, ok, coops=True):
+    """The morning message. After a good scan, first records jobs applied to by hand (needs the fresh list). Nothing to
+    say (co-op updates and internships off, nothing kept, nothing wrong): no message."""
     rows = sheet_rows(tell=False)  # (the message itself says when the sheet can't be read)
-    if rows is not None and ok:
+    if rows is not None and ok and coops:
         try:
             rows = record_hand_applications(before, rows) or rows
         except Exception as e:  # never let this block the message
             log(f"hand applications check failed: {type(e).__name__}: {str(e)[:150]}")
-    notify("NUauto morning", morning(rows, jobs.load("pool.json", []), other=other_rows()))
+    text = morning(rows, jobs.load("pool.json", []), other=other_rows(), coops=coops)
+    if text:
+        notify("NUauto morning", text)
+    else:
+        log("morning message: nothing to say")
     jobs.save(LATER, {})
 
 
@@ -359,23 +376,30 @@ def other_rows():
         return None
 
 
-def morning(rows, pool, now=None, other=None):
+COOP_LINES = {"todo", "withdraw", "week"}  # the morning message's lines left out when co-op updates are off
+
+
+def morning(rows, pool, now=None, other=None, coops=True):
     """The one message a day (since 2026-10-26: before, each of these was a message of its own, several a day). Short:
     a line for each thing that applies: new jobs, what closes, what only you can do, what to withdraw, what was recorded
     or updated, this week's count, what is wrong. rows: None when the sheet can't be read; other: the Other jobs
-    tab's."""
+    tab's. coops False (co-op updates off): no co-op lines (COOP_LINES, and the co-ops' part of New and Closing soon);
+    "" when no line is left."""
     now = now or datetime.now()
     lines = []
-    for name, fn in [("new", lambda: new_line(now)), ("closing", lambda: closing_line(rows, pool, now.date(), other)),
+    for name, fn in [("new", lambda: new_line(now, coops)),
+                     ("closing", lambda: closing_line(rows if coops else None, pool if coops else [], now.date(), other)),
                      ("todo", lambda: todo_line(rows)), ("withdraw", lambda: withdraw_line(rows)),
                      ("later", later_lines), ("week", lambda: week_line(rows)), ("wrong", lambda: wrong_line(rows))]:
+        if not coops and name in COOP_LINES:
+            continue
         try:
             got = fn()
         except Exception as e:  # one broken line must not stop the message
             log(f"{name} line failed: {type(e).__name__}: {str(e)[:150]}")
             continue
         lines += got if isinstance(got, list) else [got] if got else []
-    if config.REMOTE_APP:
+    if config.REMOTE_APP and lines:
         from nuauto import review
         lines.append(review.page_url())
     return "\n".join(lines)
@@ -395,12 +419,12 @@ def scan_part(scans, now, what, hours=24):
     return f"{n} {what}{'s' if n != 1 else ''}" + (f" (best: {best['text']})" if best and n else "")
 
 
-def new_line(now):
+def new_line(now, coops=True):
     from nuauto import intern
-    parts = [scan_part(jobs.load(SCANS, []), now, "co-op")]
+    parts = [scan_part(jobs.load(SCANS, []), now, "co-op")] if coops else []
     if intern.ENABLED:
         parts.append(scan_part(intern.load("scans.json", []), now, "internship"))
-    return "New: " + " · ".join(parts)
+    return "New: " + " · ".join(parts) if parts else None
 
 
 def closing_line(rows, pool, today, other=None, days=3):

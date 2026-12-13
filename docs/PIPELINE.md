@@ -1,7 +1,8 @@
 JOB POOL (jobs.py; the rules in code = RULES and hard_rules in src/nuauto/jobs.py; the Summer internships pool,
 intern.py: SUMMER INTERNSHIPS below)
 Runs automatically on the homelab twice a day (`nuauto daily`, see docs/DEPLOY.md). Each step does
-only new work. By hand (see the src/nuauto/jobs.py docstring for every step):
+only new work. Off once you have your co-op (2026-12-13, my request): Settings > Jobs > Co-op updates (local_config
+"coop_updates" false): no scan and no NUworks check of sent applications; the pool, Review and Apply stay as they were. By hand (see the src/nuauto/jobs.py docstring for every step):
   nuauto jobs stats     nuauto jobs pool     nuauto jobs suggest 5
 
 PIPELINE

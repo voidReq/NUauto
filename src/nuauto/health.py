@@ -175,6 +175,9 @@ def last_run():
 
 def updates():
     from nuauto import jobs
+    if not config.coop_updates():  # (why an internship update stopped: the Homelab check, or the update's log)
+        return [check("updates", "New jobs", OFF, "Co-op updates are off: NUworks is not checked for new jobs "
+                      "(Settings > Jobs > Co-op updates).")]
     stopped = last_run()
     if stopped:
         return [stopped]
@@ -381,7 +384,7 @@ def homelab():
     results = doctor.server_results()
     if results is None:
         return [check("homelab", "Homelab", FAIL, "Can't reach the homelab over ssh (Tailscale up?).")]
-    if last_run():  # the New jobs check says why the update stopped, with its fix: not twice
+    if config.coop_updates() and last_run():  # the New jobs check says why the update stopped, with its fix: not twice
         results = [r for r in results if r.get("kind") != "last_run"]
     if config.DEPLOY_FROM_GIT:  # (without it this computer pushes its own code there: the same by construction)
         skew = same_code(code_here(), code_there())

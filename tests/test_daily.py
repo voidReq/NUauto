@@ -13,6 +13,8 @@ from nuauto import config
 tmp = tempfile.mkdtemp()
 config.DATA_DIR = os.path.join(tmp, "data")
 config.LOGS_DIR = os.path.join(tmp, "logs")
+config.LOCAL_CONFIG_PATH = os.path.join(tmp, "local_config.json")  # (none yet: never your own settings file)
+config.LOCAL = {k: v for k, v in config.LOCAL.items() if k != "coop_updates"}  # co-op updates on (not your own setting)
 
 from nuauto import daily  # noqa: E402
 from nuauto import intern  # noqa: E402
@@ -121,6 +123,19 @@ config.REMOTE_APP = True
 from nuauto import review  # noqa: E402
 real_page, review.page_url = review.page_url, lambda slot=None: "http://page/"
 assert daily.morning([], [], now).split("\n")[-1] == "http://page/"   # the homelab's page ends it
+
+# co-op updates off (Settings > Jobs): no co-op lines (the co-ops' New part, their Closing soon, To do, Withdraw, Week);
+# the internships', what other runs kept and what is wrong stay; no line left: "" (no message, not even the page's link)
+daily.jobs.save(daily.LATER, {})
+intern.ENABLED = True
+rows_off = [row(3, "Applied", sheet.SITE_MARK + " ..."), row(4, "Approved", "")]
+lines = daily.morning(rows_off, [], now, coops=False).split("\n")
+assert lines == ["New: 0 internships", "http://page/"], lines
+intern.ENABLED = False
+assert daily.morning(rows_off, [], now, coops=False) == ""
+daily.later("deployed", ["abc1234 Co-op updates switch"])
+assert daily.morning(rows_off, [], now, coops=False).split("\n") == ["Updated: abc1234 Co-op updates switch", "http://page/"]
+daily.jobs.save(daily.LATER, {})
 review.page_url, config.REMOTE_APP = real_page, False
 
 # Closing soon: Approved rows on both tabs that close within a week (soonest first, with the day; an internship's date
@@ -247,6 +262,27 @@ run = daily.jobs.load(daily.LAST_RUN, {})
 assert run["reason"] == "nuworks" and run["said"] == "NUworks did not load in time" and run["time"] == "2026-10-05T18:06", run
 daily.scan = lambda before: 0
 assert daily.main() == 0 and daily.jobs.load(daily.LAST_RUN, {})["ok"] is True  # a good run clears it
+
+# co-op updates off (local_config "coop_updates" false, read from the file each run): NUworks is never opened (no scan,
+# no applications check, no hand-applications check); the internships still run, and a morning with nothing to say
+# sends nothing
+json.dump({"coop_updates": False}, open(config.LOCAL_CONFIG_PATH, "w"))
+def nuworks(*a):
+    raise AssertionError("co-op updates are off: NUworks must not be opened")
+real_steps = daily.scan, daily.applications, daily.record_hand_applications, daily.internships
+daily.scan = daily.applications = daily.record_hand_applications = nuworks
+ran = []
+daily.internships = lambda: ran.append("internships") or 0
+daily.datetime = Morning
+daily.closing_line = lambda *a: None
+sent.clear()
+assert daily.main() == 0 and ran == ["internships"] and sent == [], sent
+assert daily.jobs.load(daily.LAST_RUN, {})["ok"] is True
+assert "co-op updates are off" in open(daily.LOG_PATH).read()
+daily.internships = lambda: ran.append("internships") or 1      # an internship update that stopped: still the run's result
+assert daily.main() == 1 and ran == ["internships"] * 2
+daily.scan, daily.applications, daily.record_hand_applications, daily.internships = real_steps
+os.remove(config.LOCAL_CONFIG_PATH)
 
 # what the company-site assistant says goes to Discord unless local_config "assist_discord" is false; nothing else is affected
 posted = []
