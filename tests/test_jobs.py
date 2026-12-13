@@ -16,7 +16,7 @@ def d(**over):
     base = {"id": "x", "title": "Embedded Co-op", "company": "Co", "position_types": ["Co-op"],
             "term": ["2027 - Spring"], "lengths": ["6 Month"], "class_levels": [], "degree_levels": ["Undergraduate"],
             "majors": [], "states": ["US-CA"], "location": "San Jose, CA, USA", "skills": [], "experience": [],
-            "function": [], "pay": "", "deadline": None, "posting_end": "2026-11-30", "expired": False,
+            "function": [], "pay": "", "deadline": None, "posting_end": "2030-11-30", "expired": False,
             "applied": False, "description": "firmware", "qualifications": ""}
     base.update(over)
     return base
