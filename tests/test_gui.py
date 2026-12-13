@@ -1516,7 +1516,9 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
             off_page = page.context.new_page()
             off_page.goto(json.loads(off.stdout.readline())["url"])
             off_page.wait_for_selector("[data-testid=week]")
-            assert off_page.evaluate("window.NUauto.S.state.internships") == {"on": False, "term": "Summer 2027", "review": 0, "approved": 0}
+            off_ii = off_page.evaluate("window.NUauto.S.state.internships")
+            assert {k: off_ii[k] for k in ("on", "term", "review", "sent", "week", "interviews", "approved")} == \
+                {"on": False, "term": "Summer 2027", "review": 0, "sent": 0, "week": 0, "interviews": 0, "approved": 0}, off_ii
             assert off_page.locator("[data-testid=go-review-intern]").count() == 0
             assert off_page.evaluate("fetch('/api/review?mode=approve&source=intern').then((r) => r.status)") == 409
             off_page.evaluate("sessionStorage.setItem('reviewSource', 'intern')")  # as if remembered from when they were on
@@ -1601,17 +1603,26 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
         assert st["focus"] == "intern" and not {t["kind"] for t in st["todo"]} & {"site", "company", "urgent"}, st["todo"]
         assert page.locator("[data-testid=go-review]").count() == 0
         assert "internship" in page.inner_text("[data-testid=go-review-intern]")
+        # the internships at a glance instead of the co-ops' week (no weekly limit there)
+        assert page.locator("[data-testid=week]").count() == 0
+        page.wait_for_selector("[data-testid=intern-glance-line]", timeout=20000)
+        assert "approved waiting · no weekly limit" in page.inner_text("[data-testid=intern-glance-line]")
         assert "approved internship" in page.inner_text("[data-testid=go-apply]")
         assert page.inner_text("[data-count=review]") == str(st["internships"]["review"] or "")
         page.click("[data-testid=nav-review]")
         page.wait_for_selector("[data-testid=source-intern][aria-pressed=true]")
+        assert page.locator("[aria-label=Source] button").first.get_attribute("data-testid") == "source-intern"  # first too
         page.click("[data-testid=nav-apply]")
         page.wait_for_selector("[data-testid=tab-other][aria-selected=true]")
         assert page.locator("[role=tab]").first.get_attribute("data-testid") == "tab-other"
         page.click("[data-testid=nav-insights]")
         page.wait_for_selector("[data-testid=ins-source-intern][aria-pressed=true]")
+        assert page.locator("[data-testid^=ins-source-]").first.get_attribute("data-testid") == "ins-source-intern"
+        # Settings > Jobs: the switches first, the co-op term folded away
         page.click("[data-testid=nav-settings]")
         page.click("[data-testid=settings-tab-jobs]")
+        page.wait_for_selector("[data-testid=pref-coop-term]")
+        assert page.locator("[data-testid=coop-settings], [data-testid=prefs-settings]").first.get_attribute("data-testid") == "coop-settings"
         page.click("[data-testid=coop-toggle]")
         page.wait_for_selector("[data-testid=coop-toggle]:has-text('Turn off')")
         assert json.load(open(local_config))["coop_updates"] is True

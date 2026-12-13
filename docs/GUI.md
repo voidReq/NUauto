@@ -68,9 +68,11 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  within a week, a pool internship closing within 3 days; gui.intern_todo); each opens where you do it
                  (Apply, Review). Co-op updates off: no co-op items (an assistant that waits for you stays).
                  INTERNSHIPS FIRST (2026-12-13, my request; gui.focus = "intern": co-op updates off and Summer internships
-                 on): Next steps are Review N internships and Apply to N approved internships (it opens their tab), no
-                 co-op Review button; the menu's Review and Apply counts are the internships'; Review, Apply (its
-                 internships tab first) and Insights open on the internships. A choice made on a screen is remembered
+                 on): "<term> internships" instead of This week (the Other jobs tab at a glance, sheet.tab_summary: sent,
+                 in the last 7 days, interviews, approved waiting; no weekly limit there); Next steps are Review N
+                 internships and Apply to N approved internships (it opens their tab), no co-op Review button; the
+                 menu's Review and Apply counts are the internships'; Review, Apply and Insights open on the internships,
+                 their button or tab first; Settings > Jobs has the two switches first and folds the co-op term away. A choice made on a screen is remembered
                  for the session, and forgotten when the focus changes (sessionStorage "focus").
                  An assistant that starts waiting for you while the app is open (a Submit to approve, a question, the
                  end question; one with a screen: the homelab's) pops a toast on any screen, Review / Open going to its

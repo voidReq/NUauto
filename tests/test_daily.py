@@ -6,7 +6,7 @@ import json
 import re
 import os
 import tempfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from nuauto import config
 
@@ -131,6 +131,16 @@ intern.ENABLED = True
 rows_off = [row(3, "Applied", sheet.SITE_MARK + " ..."), row(4, "Approved", "")]
 lines = daily.morning(rows_off, [], now, coops=False).split("\n")
 assert lines == ["New: 0 internships", "http://page/"], lines
+# ...and the internships' own line in Week's place: the Other jobs tab's sent rows (in the last 7 days, in all),
+# interviews and Approved ones waiting; never with co-op updates on (Week is there)
+tab = [sheet.Row(2, "https://i/1", "A", "Intern", "Applied", "", (date.today() - timedelta(days=2)).isoformat()),
+       sheet.Row(3, "https://i/2", "B", "Intern", "Interview", "", "2026-09-01"),
+       sheet.Row(4, "https://i/3", "C", "Intern", "Approved", "", ""), sheet.Row(5, "https://i/4", "D", "Intern", "Proposed", "", "")]
+assert daily.intern_line(tab) == "Internships: 1 sent in the last 7 days · 2 in all · 1 interview · 1 Approved waiting"
+assert daily.intern_line([]) == "Internships: 0 sent in the last 7 days · 0 in all · 0 Approved waiting" and daily.intern_line(None) is None
+lines = daily.morning(rows_off, [], now, other=tab, coops=False).split("\n")
+assert lines[-2] == daily.intern_line(tab) and lines[-1] == "http://page/", lines
+assert not [x for x in daily.morning([], [], now, other=tab).split("\n") if x.startswith("Internships:")]
 intern.ENABLED = False
 assert daily.morning(rows_off, [], now, coops=False) == ""
 daily.later("deployed", ["abc1234 Co-op updates switch"])

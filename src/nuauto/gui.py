@@ -730,8 +730,10 @@ def state():
         "remote_app": homelab_review(),  # (laptop) the homelab's NUauto page, when it has one
         "homelab_link": link_state(),     # (laptop) this app's link to it: start there, its sessions, its runs
         "commit": code_commit(),          # which code this machine runs (both pages show it)
-        "internships": {"on": intern.ENABLED, "term": intern.TERM, "review": intern_count(),
-                        "approved": sum(1 for r in APP.other_last or [] if r.status == "Approved") if intern.ENABLED else 0},
+        # the Other jobs tab at a glance (sent, this week, interviews, approved: sheet.tab_summary; Today's card when
+        # internships come first); rows: whether the tab has been read yet
+        "internships": {"on": intern.ENABLED, "term": intern.TERM, "review": intern_count(), "rows": APP.other_last is not None,
+                        **sheet.tab_summary(APP.other_last if intern.ENABLED else None)},
         "focus": focus(),
         "coop_updates": config.coop_updates(),  # off: Today's update button and line say so (Settings > Jobs)
         "assistants": sessions,
