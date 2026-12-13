@@ -95,8 +95,8 @@ Unit files live in this repo (deploy/systemd/) and are installed in ~/.config/sy
   removes unit files: `systemctl --user disable --now nuauto-weekly.timer` turns it off).
 - nuauto-intern.timer -> nuauto-intern.service: `nuauto intern update` every 2 hours (:40 on even hours New York,
   +0-10 min). Needs "internships" in local_config.json (docs/PIPELINE.md, SUMMER INTERNSHIPS); without it the run stops at
-  once saying so. Simplify's and vanshb03's lists, postings from the companies' own job sites, Claude triage / score /
-  category; the morning message counts new pool internships. `nuauto daily` runs the same update after the NUworks
+  once saying so. Simplify's, vanshb03's and zshah101's lists, postings from the companies' own job sites, Claude
+  triage / score / category; the morning message counts new pool internships. `nuauto daily` runs the same update after the NUworks
   one; a lock keeps it to one at a time. The laptop's `nuauto intern update` starts it here.
 - nuauto-workday.timer -> nuauto-workday.service: `nuauto workday auto` once a day (13:10 New York, +0-20 min):
   signs in to each Workday site NUauto has a login for (read-only, headless), marks clear rejections tied to one sent

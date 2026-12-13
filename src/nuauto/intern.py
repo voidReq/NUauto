@@ -1,7 +1,8 @@
-"""Summer 2027 internships from public lists (SimplifyJobs' github.com/SimplifyJobs/Summer2027-Internships, and
-vanshb03's github.com/vanshb03/Summer2027-Internships; a job on both is kept once): a second pool, built like the
-NUworks co-op pool (jobs.py), for jobs that are not on NUworks. Approved ones go in the sheet's Other
-jobs tab (no weekly or total cap); `nuauto assist other <row>` applies on the company's site.
+"""Summer 2027 internships from public lists (SimplifyJobs' github.com/SimplifyJobs/Summer2027-Internships,
+vanshb03's github.com/vanshb03/Summer2027-Internships and zshah101's automated list
+github.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships; a job on several is kept once): a
+second pool, built like the NUworks co-op pool (jobs.py), for jobs that are not on NUworks. Approved ones go in the
+sheet's Other jobs tab (no weekly or total cap); `nuauto assist other <row>` applies on the company's site.
 
   nuauto intern update     check the lists (each downloaded only when it changed; the same job on two lists is
                            kept once, from the list that had it first), then: rules -> Claude triage (titles:
@@ -21,6 +22,7 @@ On when local_config.json has "internships" (an object; {} = the defaults in DEF
 anything. Data in data/intern/; ratings share data/ratings.json (internship ids start with "s").
 """
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -34,10 +36,11 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from nuauto import config
 from nuauto import jobs
 
-# The lists, in this order (a job both have, seen the same day, is kept from the earlier one): key, name, id prefix.
-# Both use the same listings.json format; vanshb03's has no term per listing, only a season ("Summer"): its year is the
-# one in the list's address.
-LISTS = (("simplify", "Simplify's list", "s"), ("vansh", "vanshb03's list", "sv"))
+# The lists, in this order (a job two have, seen the same day, is kept from the earlier one): key, name, id prefix.
+# Simplify's and vanshb03's use the same listings.json format; vanshb03's has no term per listing, only a season
+# ("Summer"): its year is the one in the list's address. zshah101's (data/jobs.json: read by its own code from the
+# companies' job boards several times a day) has its own format: as_listings turns it into theirs.
+LISTS = (("simplify", "Simplify's list", "s"), ("vansh", "vanshb03's list", "sv"), ("zshah", "zshah101's list", "sz"))
 NAMES = {k: name for k, name, _ in LISTS}
 PREFIXES = {k: prefix for k, _, prefix in LISTS}
 DEFAULTS = {
@@ -45,6 +48,8 @@ DEFAULTS = {
     "lists": {  # each list's file ("" = not read)
         "simplify": "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
         "vansh": "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json",
+        "zshah": "https://raw.githubusercontent.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships/"
+                 "main/data/jobs.json",
     },
     "fetch_per_run": 300,   # postings read per run by plain requests (about a second each)
     "browser_per_run": 40,  # ...and by the hidden browser, for pages built by JavaScript (10-20 s each)
@@ -103,8 +108,9 @@ def load_details():
 # ---------------------------------------------------------------- the lists (pure parts: offline-tested)
 
 def listing_id(list_id, prefix="s"):
-    """Our id for a listing: the list's prefix ("s" Simplify's, "sv" vanshb03's) + its id without dashes (letters and
-    digits only, like NUworks ids). Simplify's ids are hex, so no "s" id ever starts with "sv"."""
+    """Our id for a listing: the list's prefix ("s" Simplify's, "sv" vanshb03's, "sz" zshah101's) + its id without
+    dashes (letters and digits only, like NUworks ids). Simplify's ids are hex (and zshah101's: as_listings), so no "s"
+    id ever starts with "sv" or "sz"."""
     return prefix + re.sub(r"[^0-9a-z]", "", str(list_id).lower())
 
 
@@ -126,6 +132,9 @@ def clean_url(url):
 
 
 def _day(ts):
+    """A listing's date: a Unix time (Simplify's, vanshb03's) or an ISO date and time (zshah101's: its day as written)."""
+    if isinstance(ts, str) and re.match(r"20\d\d-\d\d-\d\d", ts):
+        return ts[:10]
     try:
         return date.fromtimestamp(int(ts)).isoformat()
     except (TypeError, ValueError, OSError):
@@ -150,6 +159,67 @@ def in_term(sim, year=None):
         return TERM in (sim.get("terms") or [])
     season, term_year = TERM.split()[0].lower(), TERM.split()[-1]
     return year == term_year and season in [s.strip().lower() for s in str(sim.get("season") or "").split("/")]
+
+
+# zshah101's list in the others' words
+ZSHAH_SPONSORSHIP = {"citizens-only": "U.S. Citizenship is Required", "no-sponsorship": "Does Not Offer Sponsorship",
+                     "offers": "Offers Sponsorship"}
+ZSHAH_CATEGORIES = {"Data & ML/AI": "AI/ML/Data", "Other": ""}  # Software, Hardware, Quant, Security: the same words
+def place(text):
+    """One of zshah101's places as the other lists write them: "City, ST" where it can be read (see places)."""
+    from nuauto import insights
+    p = re.sub(r"\s*\([^)]*\)$", "", str(text or "").strip())  # "New York, NY (Hybrid)"
+    p = re.sub(r"(?<=\S)[\s,-]+(USA|US|U\.S\.|United States( of America)?)$", "", p, flags=re.I)  # "..., USA"
+    m = (re.fullmatch(r"(?:USA|US|United States),\s*([^,]+),\s*([^,]+)", p)  # "USA, CA, Santa Clara"
+         or re.fullmatch(r"(?:USA|US) ([A-Z]{2}) (.+)", p)                   # "USA LA Bossier City"
+         or re.fullmatch(r"US-([A-Z]{2})-([^-~]+?)\s*(?:[-~].*)?", p))       # "US-IA-CEDAR RAPIDS-131 ~ 5450 C Ave NE"
+    if m:
+        city = m.group(2).strip()
+        p = f"{city.title() if city.isupper() else city}, {m.group(1).strip()}"
+    elif re.fullmatch(r"New York( City)?", p, flags=re.I):
+        p = "New York, NY"
+    else:
+        p = re.sub(r"^([A-Za-z .'-]+?) ([A-Z]{2})$", r"\1, \2", p)  # "Atlanta GA"
+    parts = [x.strip() for x in p.split(",") if x.strip()]
+    codes = {**{name.lower(): code for code, name in insights.STATES.items()}, "district of columbia": "DC"}
+    if len(parts) > 1 and parts[-1].lower() in codes:
+        parts[-1] = codes[parts[-1].lower()]  # "Seattle, Washington" -> "Seattle, WA"
+    return ", ".join(parts)
+
+
+def places(text):
+    """zshah101's places ("Seattle, Washington, USA; New York, NY (Hybrid)") as the other lists write them ("Seattle, WA",
+    "New York, NY"): one per ";", each read by place. So states_of, same_place and your home state read them like the
+    others' (a place it can't read stays as written)."""
+    out = []
+    for p in str(text or "").split(";"):
+        p = place(p)
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def from_zshah(job):
+    """One job of zshah101's list as a listing of listings.json's format. Terms: only what the posting itself names
+    ("Not stated" = none: never guessed, so it counts for no term). Its id has the posting's path in it (up to 160
+    letters), so ours is the first 20 hex digits of its SHA-1."""
+    terms = job.get("seasons") or [job.get("season")]
+    return {"id": hashlib.sha1(str(job["id"]).encode()).hexdigest()[:20] if job.get("id") else None,
+            "company_name": job.get("company"), "title": job.get("title"), "locations": places(job.get("location")),
+            "url": job.get("url"), "category": ZSHAH_CATEGORIES.get(job.get("category"), job.get("category") or ""),
+            "degrees": [], "sponsorship": ZSHAH_SPONSORSHIP.get(job.get("sponsorship"), "Other"),
+            "date_posted": job.get("posted_at"), "date_updated": job.get("last_seen_at"),
+            "active": job.get("is_open") is True, "terms": [t for t in terms if t and t != "Not stated"]}
+
+
+def as_listings(data):
+    """A list's file as listings (listings.json's format): Simplify's and vanshb03's are already; zshah101's (an
+    object: its job id -> job) is turned into them. ValueError for anything else."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict) and all(isinstance(x, dict) and "is_open" in x for x in data.values()):
+        return [from_zshah(x) for x in data.values()]
+    raise ValueError(f"not a list of listings ({type(data).__name__})")
 
 
 def merge(listings, data, today=None, key="simplify", year=None):
@@ -450,9 +520,7 @@ def download(url, src, log, name):
             raise
         log(f"{name}: unchanged")
         return None
-    data = json.loads(body)
-    if not isinstance(data, list):
-        raise ValueError(f"not a list of listings ({type(data).__name__})")
+    data = as_listings(json.loads(body))
     src.update(etag=etag, url=url, changed=datetime.now().isoformat(timespec="minutes"))
     return data
 

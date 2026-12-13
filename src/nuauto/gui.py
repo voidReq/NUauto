@@ -2358,7 +2358,7 @@ def internships_setting(v):
         for k, url in lists.items():
             url = str(url or "").strip()
             if url and not re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._~/%-]+", url):
-                raise Refused(f"{intern.NAMES[k]}: an https:// address of its listings.json, or empty (not read).")
+                raise Refused(f"{intern.NAMES[k]}: an https:// address of its list file, or empty (not read).")
             new.setdefault("lists", {})[k] = url
     return new
 

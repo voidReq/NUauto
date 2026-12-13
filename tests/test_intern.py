@@ -236,7 +236,7 @@ assert ID(1) in closed3 and gone[ID(1)]["active"] is False and gone[ID(1)]["gone
 assert "rising junior" in intern.standing() and "2029" in intern.standing()
 
 # ---------------------------------------------------------------- vanshb03's list: a season, not terms; the same job on two lists
-assert set(intern.LIST_URLS) == {"simplify", "vansh"} and all(intern.LIST_URLS.values())
+assert set(intern.LIST_URLS) == {"simplify", "vansh", "zshah"} and all(intern.LIST_URLS.values())
 
 
 def van(n, title="Firmware Intern", season="Summer", active=True, url=None, places=("Boston, MA",), company=None):
@@ -309,6 +309,59 @@ later, _, _ = intern.merge(later, v_raw[1:], D1, key="vansh", year="2027")  # v1
 later, _ = intern.mark_dupes(later)
 assert later[VID(3)]["dup_of"] == ID(23) and later[VID(1)]["dup_of"] == ID(21) and later[VID(1)]["active"] is False
 assert later[ID(21)]["active"] and later[ID(23)]["active"] is False
+
+# ---------------------------------------------------------------- zshah101's list: its own format, turned into listings
+
+
+def zs(n, title="Security Engineer Intern", season="Summer 2027", seasons=None, is_open=True, url=None,
+       location="Boston, Massachusetts, USA", company=None, sponsorship="unknown", category="Security"):
+    return {"id": f"greenhouse:co{n}:{9000000 + n}", "board_key": f"greenhouse:co{n}", "company": company or f"Co{n}",
+            "title": title, "season": season, "seasons": seasons, "is_open": is_open, "location": location,
+            "url": url or f"https://job-boards.greenhouse.io/co{n}/jobs/{9000000 + n}", "category": category,
+            "sponsorship": sponsorship, "posted_at": "2026-12-01T00:00:00Z", "last_seen_at": "2026-12-13T19:00:00Z",
+            "source": "greenhouse", "skills": ["Python"]}
+
+
+z_list = [zs(1), zs(2, season="Not stated"), zs(3, season="Fall 2026", seasons=["Fall 2026", "Summer 2027"]),
+          zs(4, is_open=False), zs(5, location="USA, CA, Santa Clara; New York (Hybrid)", sponsorship="citizens-only",
+                                   category="Data & ML/AI"),
+          zs(6, title="Embedded Software Intern", company="Co21", url="https://boards.greenhouse.io/co21/jobs/5550001")]
+z_file = {x["id"]: x for x in z_list}  # its data/jobs.json: an object, its job id -> job
+ZID = lambda n: intern.listing_id(intern.from_zshah(zs(n))["id"], "sz")  # noqa: E731
+assert ZID(1).startswith("sz") and len(ZID(1)) == 22 and ZID(1) != ZID(2) and ZID(1) == ZID(1)  # a hash of its long id
+assert intern.list_of(ZID(1)) == "zshah" and intern.list_name(ZID(1)) == "zshah101's list" and intern.list_of(VID(1)) == "vansh"
+assert intern.as_listings(s_raw) is s_raw and intern.as_listings({}) == []  # Simplify's and vanshb03's are listings already
+for bad in ({"a": 1}, {"a": {"title": "no is_open"}}, "text", None):
+    try:
+        intern.as_listings(bad)
+        raise AssertionError(bad)
+    except ValueError:
+        pass
+z_raw = intern.as_listings(z_file)
+assert [intern.in_term(x) for x in z_raw] == [True, False, True, True, True, True]  # "Not stated": no term, never guessed
+z5 = intern.slim(z_raw[4], "zshah")
+assert z5["locations"] == ["Santa Clara, CA", "New York, NY"] and z5["sponsorship"] == "U.S. Citizenship is Required", z5
+assert z5["category"] == "AI/ML/Data" and z5["posted"] == "2026-12-01" and z5["updated"] == "2026-12-13" and z5["degrees"] == []
+assert intern.slim(z_raw[0], "zshah")["category"] == "Security" and intern.slim(z_raw[0], "zshah")["sponsorship"] == "Other"
+assert z5["list"] == "zshah" and z5["list_id"] == intern.from_zshah(zs(5))["id"] and z5["terms"] == ["Summer 2027"]
+for text, want in (("Seattle, Washington, USA", "Seattle, WA"), ("Washington, District of Columbia", "Washington, DC"),
+                  ("United States, Wisconsin, Milwaukee", "Milwaukee, WI"), ("USA LA Bossier City", "Bossier City, LA"),
+                  ("US-IA-CEDAR RAPIDS-131 ~ 5450 C Ave NE ~ BLDG 131", "Cedar Rapids, IA"), ("Atlanta GA", "Atlanta, GA"),
+                  ("Franklin, Tennessee - United States of America", "Franklin, TN"), ("New York City", "New York, NY"),
+                  ("San Mateo, CA United States", "San Mateo, CA"), ("Vancouver, Canada", "Vancouver, Canada"),
+                  ("United States", "United States"), ("Remote", "Remote"), ("London, UK", "London, UK")):
+    assert intern.place(text) == want, (text, intern.place(text))
+assert intern.places("Boston, MA; Boston, Massachusetts, USA;; ") == ["Boston, MA"]
+assert intern.states_of(z5["locations"]) == ["US-CA", "US-NY"]
+three, z_new, _ = intern.merge(two, z_raw, D1, key="zshah", year="2027")
+assert z_new == [ZID(1), ZID(3), ZID(5), ZID(6)] and ZID(2) not in three and three[ZID(4)]["active"] is False, z_new
+assert all(three[ID(n)]["active"] == (n != 24) for n in range(21, 27))  # its file closes only its own listings
+three, _ = intern.mark_dupes(three)
+assert three[ZID(6)]["dup_of"] == ID(21) and not three[ZID(1)].get("dup_of")  # Simplify's had it a day earlier
+assert intern.rules(three[ZID(6)]) == (False, f"the same job as {ID(21)} (Simplify's list)")
+assert intern.rules(three[ZID(4)]) == (False, "closed on zshah101's list") and intern.rules(three[ZID(1)])[0]
+gone, _, z_closed = intern.merge(three, intern.as_listings({x["id"]: x for x in z_list[1:]}), D1, key="zshah")
+assert z_closed == [ZID(1)] and gone[ZID(1)]["gone"] and gone[ID(21)]["active"]  # dropped from its file: closed
 
 # refresh: both lists from a local server (ETag), duplicates left out of "new", a list that fails doesn't stop the other
 FILES, ASKED, REDIRECTS = {}, [], {}
@@ -406,6 +459,13 @@ assert intern.real_links(dead, logged.append) == 0 and len(ASKED) == 5 and "5 in
 intern.SHORT_HOSTS = real_short
 for name in ("links.json", "failed.json", f"details/{VID(41)}.json"):
     os.remove(intern.path(name))
+# zshah101's list from the server: its format read like the others'; the job Simplify's list has is left out of "new"
+FILES["/zshah.json"] = z_file
+intern.LIST_URLS["zshah"] = lbase + "/zshah.json"
+got_new, _ = intern.refresh(logged.append)
+assert set(got_new) == {ZID(1), ZID(3), ZID(5)}, got_new
+assert intern.load("listings.json", {})[ZID(6)]["dup_of"] == ID(21) and intern.load("source.json", {})["zshah"]["etag"]
+assert "zshah101's list: 3 open for Summer 2027 (and 1 another list had first), 3 new, 0 closed" in logged, logged[-3:]
 lsrv.shutdown()
 intern.LIST_URLS = real_urls
 for name in ("listings.json", "source.json"):

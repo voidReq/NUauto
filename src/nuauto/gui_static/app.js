@@ -2855,7 +2855,7 @@ function internshipsPanel(ii, done) {
       el("label", { class: "field" }, "Term", el("span", { class: "muted small", text: "As the lists name it, like Summer 2027." }), term),
       el("label", { class: "field" }, "Match % to enter your pool", el("span", { class: "muted small", text: "Empty: the same bar as your co-ops (a kind of work's lower bar still counts)." }), bar),
       ...lists.map(([k, name, inp]) => el("label", { class: "field" }, `${name}'s address`,
-        el("span", { class: "muted small", text: "Its listings.json (empty: not read)." }), inp)),
+        el("span", { class: "muted small", text: "Its list file (empty: not read)." }), inp)),
       el("div", {}, el("button", { class: "btn small primary", text: "Save", testid: "in-save", onclick: () => saveSettings({ internships: {
         on: true, term: term.value, threshold: bar.value, lists: Object.fromEntries(lists.map(([k, , inp]) => [k, inp.value.trim()])) } },
       "Saved: the next update reads them.", done) })),
