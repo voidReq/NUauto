@@ -89,6 +89,16 @@ assert "Interview 2" in sheet.SENT and "Interview 2" in sheet.OUTCOMES and sheet
 expect(SheetError, lambda: check_limits(rows_with([("Interview 2", "")]), TODAY, seen={}))
 expect(SheetError, lambda: check_limits(rows_with([("Interview", "")]), TODAY, seen={}))
 expect(SheetError, lambda: check_limits(rows_with([("Rejected", "")]), TODAY, seen={}))  # a sent row needs its date
+try:  # the message names the row's own status and says what to do
+    sheet.applied_dates(rows_with([("Interview", "")]))
+    raise AssertionError("expected SheetError")
+except SheetError as e:
+    assert str(e) == "Row 2 is Interview but its Date is empty: put the day you applied there, as YYYY-MM-DD.", e
+try:
+    sheet.applied_dates(rows_with([("Applied", "10/9")]))
+    raise AssertionError("expected SheetError")
+except SheetError as e:
+    assert str(e).startswith("Row 2 is Applied but its Date is '10/9':"), e
 # the total counts what NUworks has: a sent row NUworks says it has no application for (a company-site one whose
 # NUworks side never went out) doesn't count, but only while the row is as it was when NUworks was asked
 R3 = parse_rows([HEADERS, ["https://n/jobs/detail/a", "Co", "Job", "Applied", "NUworks side NOT submitted yet", "2026-09-30"],
