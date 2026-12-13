@@ -192,7 +192,9 @@ try:
     post("/api/decide", {"id": rev["jobs"][1]["id"], "decision": "approve", "mode": "rate"}, expect=409)
 
     # internships (intern.py): Review's second list, from Simplify's list. Read-only here; approving one is in the page below
-    assert get("/api/state")["internships"] == {"on": True, "term": "Summer 2027", "review": 5}  # 4 scored + 1 unreadable
+    ii_st = get("/api/state")["internships"]  # (approved: the Other jobs tab's Approved rows, once it has been read)
+    assert {k: ii_st[k] for k in ("on", "term", "review")} == {"on": True, "term": "Summer 2027", "review": 5}  # 4 scored + 1 unreadable
+    assert ii_st["approved"] in (0, 1)
     irev = get("/api/review?mode=approve&source=intern")
     assert irev["source"] == "intern" and rev["source"] == "nuworks", (irev["source"], rev["source"])
     inames = [j["title"] for j in irev["jobs"]]
@@ -1514,13 +1516,13 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
             off_page = page.context.new_page()
             off_page.goto(json.loads(off.stdout.readline())["url"])
             off_page.wait_for_selector("[data-testid=week]")
-            assert off_page.evaluate("window.NUauto.S.state.internships") == {"on": False, "term": "Summer 2027", "review": 0}
+            assert off_page.evaluate("window.NUauto.S.state.internships") == {"on": False, "term": "Summer 2027", "review": 0, "approved": 0}
             assert off_page.locator("[data-testid=go-review-intern]").count() == 0
             assert off_page.evaluate("fetch('/api/review?mode=approve&source=intern').then((r) => r.status)") == 409
             off_page.evaluate("sessionStorage.setItem('reviewSource', 'intern')")  # as if remembered from when they were on
-            with off_page.expect_request(lambda r: "/api/review?" in r.url) as asked:
+            with off_page.expect_request(lambda r: "/api/review?" in r.url) as review_ask:
                 off_page.click("[data-testid=nav-review]")
-            assert "source=nuworks" in asked.value.url and "source=intern" not in asked.value.url, asked.value.url
+            assert "source=nuworks" in review_ask.value.url and "source=intern" not in review_ask.value.url, review_ask.value.url
             off_page.wait_for_selector("[data-testid=mode-approve]")
             assert off_page.locator("[data-testid=source-intern]").count() == 0 and off_page.locator("[data-testid=source-nuworks]").count() == 0
             # ...Insights has no switch (and asking for the internships' numbers gives the co-ops'), Apply names its tab "Other jobs"
@@ -1593,11 +1595,30 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
         page.click("[data-testid=nav-home]")
         page.wait_for_selector("[data-testid=update-line]:has-text('Co-op updates are off')", timeout=20000)
         assert page.inner_text("[data-testid=btn-update]") == "Check for new internships now"
+        # ...and internships come first: Today's buttons and Waiting on you are theirs, the menu counts them, and Review,
+        # Apply and Insights open on them (a choice made before is forgotten when the focus changes)
+        st = get("/api/state")
+        assert st["focus"] == "intern" and not {t["kind"] for t in st["todo"]} & {"site", "company", "urgent"}, st["todo"]
+        assert page.locator("[data-testid=go-review]").count() == 0
+        assert "internship" in page.inner_text("[data-testid=go-review-intern]")
+        assert "approved internship" in page.inner_text("[data-testid=go-apply]")
+        assert page.inner_text("[data-count=review]") == str(st["internships"]["review"] or "")
+        page.click("[data-testid=nav-review]")
+        page.wait_for_selector("[data-testid=source-intern][aria-pressed=true]")
+        page.click("[data-testid=nav-apply]")
+        page.wait_for_selector("[data-testid=tab-other][aria-selected=true]")
+        assert page.locator("[role=tab]").first.get_attribute("data-testid") == "tab-other"
+        page.click("[data-testid=nav-insights]")
+        page.wait_for_selector("[data-testid=ins-source-intern][aria-pressed=true]")
         page.click("[data-testid=nav-settings]")
         page.click("[data-testid=settings-tab-jobs]")
         page.click("[data-testid=coop-toggle]")
         page.wait_for_selector("[data-testid=coop-toggle]:has-text('Turn off')")
         assert json.load(open(local_config))["coop_updates"] is True
+        page.wait_for_function("() => sessionStorage.getItem('focus') === 'nuworks'", timeout=20000)
+        page.click("[data-testid=nav-review]")
+        page.wait_for_selector("[data-testid=source-nuworks][aria-pressed=true]")   # co-ops first again
+        page.click("[data-testid=nav-settings]")
         page.click("[data-testid=settings-tab-app]")
         page.click("[data-testid=btn-quit]")
         page.click("[data-testid=confirm-yes]")

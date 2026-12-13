@@ -1549,6 +1549,45 @@ try:
 finally:
     config.REMOTE_ASSIST = real_remote
 
+# Today's internship items (gui.intern_todo): Approved internships (the Other jobs tab) closing within a week, and pool
+# internships closing within 3 days that are not in the tab and not rated no. Co-op updates off: internships first
+# (gui.focus) and no co-op items in Waiting on you (gui.todo_list); an assistant that waits for you stays
+from nuauto import intern  # noqa: E402
+saved = {"on": intern.ENABLED, "seen": gui.APP.other_urls, "coops": config.coop_updates, "waits": gui.assistant_todo,
+         "ratings": jobs.load("ratings.json", {}), "pool": intern.load("pool.json", [])}
+try:
+    intern.ENABLED = True
+    on_day = lambda n: (date.today() + timedelta(days=n)).isoformat()  # noqa: E731
+    intern.save("pool.json", [{"id": f"s{i}", "url": f"https://jobs.example/{i}", "title": f"Intern {i}", "company": f"Co{i}",
+                               "match": 70, "closes": on_day(n)} for i, n in ((1, 5), (2, 2), (3, 10), (4, 1), (5, -1), (6, 1), (7, 3))])
+    jobs.save("ratings.json", {**saved["ratings"], "s6": {"label": 0}})            # rated no: never offered again
+    tab = sheet.parse_rows([list(sheet.HEADERS),
+                            ["https://jobs.example/1", "Co1", "Intern 1", "Approved", "", ""],          # closes in 5 days
+                            ["https://jobs.example/3", "Co3", "Intern 3", "Approved", "", ""],          # in 10: not yet
+                            ["https://jobs.example/4", "Co4", "Intern 4", "Applied", "", on_day(0)]])   # sent: nothing to do
+    gui.APP.other_urls = intern.sheet_urls(tab)
+    items = gui.intern_todo(tab)
+    assert [(t["kind"], t.get("row") or t.get("id")) for t in items] == \
+        [("intern_approved", 2), ("intern_urgent", "s2"), ("intern_urgent", "s7")], items
+    assert items[0]["closes_text"].endswith("(in 5 days)") and items[0]["soon"] and not items[0]["past"]
+    co_op = [{"row": 9, "company": "Nu", "closes": on_day(1), "closes_text": "x", "past": False, "soon": True}]
+    gui.assistant_todo = lambda: [{"kind": "assistant", "tab": "jobs", "row": 8, "closes": None}]
+    both = gui.todo_list(co_op, co_op, [], items)
+    assert [t["kind"] for t in both] == ["assistant", "site", "company", "intern_urgent", "intern_urgent", "intern_approved"], both  # soonest first
+    assert [t["kind"] for t in gui.todo_list(co_op, co_op, [], items, coops=False)] == \
+        ["assistant", "intern_urgent", "intern_urgent", "intern_approved"]
+    config.coop_updates = lambda: False
+    assert gui.focus() == "intern"
+    intern.ENABLED = False
+    assert gui.focus() == "nuworks" and gui.intern_todo(tab) == []   # internships off: nothing to put first
+    intern.ENABLED, config.coop_updates = True, lambda: True
+    assert gui.focus() == "nuworks"
+finally:
+    intern.ENABLED, gui.APP.other_urls, config.coop_updates, gui.assistant_todo = \
+        saved["on"], saved["seen"], saved["coops"], saved["waits"]
+    jobs.save("ratings.json", saved["ratings"])
+    intern.save("pool.json", saved["pool"])
+
 # its hours are New York time whatever clock the process runs on (a shell over ssh is often UTC)
 from datetime import timezone  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402

@@ -16,6 +16,7 @@ Forced problems (--demo-state, saved in local/demo_state.json so child processes
   cap-reached         11 applications already this week
   homelab             company-site rows for the homelab's queue (`nuauto gui --demo --remote` adds it; its made-up
                       assistant sessions run on three of them: review.demo_setup)
+  coops-off           co-op updates off (Settings > Jobs): the internships come first (gui.focus)
 
   nuauto demo setup [state,...] | update | login_nuworks | login_claude | claude ... | state <name> on|off
 """
@@ -32,7 +33,8 @@ import gspread
 
 from nuauto import config
 
-STATES = {"fresh", "google-expired", "claude-logged-out", "nuworks-relogin", "nuworks-password", "cap-reached", "homelab"}
+STATES = {"fresh", "google-expired", "claude-logged-out", "nuworks-relogin", "nuworks-password", "cap-reached", "homelab",
+          "coops-off"}
 SHEET_ID = "DEMO-SHEET"
 RESUME_LABEL = "Demo Student | Resume"
 HOST = "https://northeastern-csm.symplicity.com"
@@ -72,6 +74,10 @@ def set_state(name, on):
     now = states()
     now = now | {name} if on else now - {name}
     _write(_path("demo_state.json"), {"states": sorted(now)})
+    if name == "coops-off":  # a setting, not a forced problem: the demo's own local_config (read each time)
+        with open(config.LOCAL_CONFIG_PATH) as f:
+            cfg = json.load(f)
+        _write(config.LOCAL_CONFIG_PATH, {**cfg, "coop_updates": not on}, mode=0o644)
 
 
 # ---------------------------------------------------------------- the fake sheet
@@ -476,7 +482,8 @@ def setup(state_names=()):
         _write(_path("demo_sheet_DEMO-SHEET.json"), {"title": "NUauto jobs (demo)", "rows": []})
         return
     _write(config.LOCAL_CONFIG_PATH, {**base, "sheet_id": SHEET_ID, "resume_path": resume, "tos_ack": today.isoformat(),
-                                      "preferences": dict(jobs.DEFAULTS), "internships": {}}, mode=0o644)
+                                      "preferences": dict(jobs.DEFAULTS), "internships": {},
+                                      **({"coop_updates": False} if "coops-off" in state_names else {})}, mode=0o644)
     _write(config.PROFILE_PATH, {"resume_label": RESUME_LABEL})
     _write(_path("client_secret.json"), {"installed": {"client_id": "demo.apps.googleusercontent.com",
                                                        "client_secret": "demo", "redirect_uris": ["http://localhost"]}})

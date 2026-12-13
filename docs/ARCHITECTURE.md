@@ -232,7 +232,7 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_accounts  accounts.py: sites, Bitwarden export / import of your own logins
   test_mail      mail.py: Gmail's format, which mail counts, the `email` command
   test_workday   workday.py: Candidate Home's address, statuses, where a password may go, row matching (no browser)
-  test_remote    remote.py: queue, claims, nuworks_turn, assist.run's claim step
+  test_remote    remote.py: queue, claims, nuworks_turn, assist.run's claim step; Today's internship items (gui.intern_todo, gui.focus)
   test_review    review.py and the homelab app's handler rules, sessions' backend
   test_screen    screen.py commands, address rules; one real start / stop where Xvfb etc. are installed
   test_share     answer banks, settings, logins both machines share (sync.share)

@@ -64,7 +64,14 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  (until 2026-10-27 "Only you can do these"; the assistant does the company sites now, so it is just what
                  waits on you): the assistants that wait for you first (approve, answer, did it go through: its screen, or "in
                  its terminal window"), then each item with its due date, soonest first (a company site to finish, a
-                 company-site application, a job closing soon); each opens where you do it (Apply, Review)
+                 company-site application, a job closing soon; with Summer internships on: an Approved internship closing
+                 within a week, a pool internship closing within 3 days; gui.intern_todo); each opens where you do it
+                 (Apply, Review). Co-op updates off: no co-op items (an assistant that waits for you stays).
+                 INTERNSHIPS FIRST (2026-12-13, my request; gui.focus = "intern": co-op updates off and Summer internships
+                 on): Next steps are Review N internships and Apply to N approved internships (it opens their tab), no
+                 co-op Review button; the menu's Review and Apply counts are the internships'; Review, Apply (its
+                 internships tab first) and Insights open on the internships. A choice made on a screen is remembered
+                 for the session, and forgotten when the focus changes (sessionStorage "focus").
                  An assistant that starts waiting for you while the app is open (a Submit to approve, a question, the
                  end question; one with a screen: the homelab's) pops a toast on any screen, Review / Open going to its
                  screen; the screen you're on stays (app.noticeAssistants; 2026-11-12, my request)
@@ -427,7 +434,8 @@ DEMO MODE (demo.py) AND TESTING WITH AGENTS
   and submits them; the browser's proxy does not exist, so nothing reaches the network), claude is a fake script,
   the update adds held-back jobs. Nothing real can be read or sent.
 - `--demo-state a,b`: fresh (the wizard from the start), google-expired, claude-logged-out, nuworks-relogin,
-  nuworks-password, cap-reached, homelab (more company-site rows; `--remote` and `--linked` add it themselves).
+  nuworks-password, cap-reached, homelab (more company-site rows; `--remote` and `--linked` add it themselves),
+  coops-off (co-op updates off: internships first).
   `python -m nuauto.demo state <name> on|off` flips one while it runs.
 - `--no-open --port 0`: prints one JSON line {"url", "port", "demo", "view", "state_dir"} when ready; open the url (it
   carries the secret) in Playwright. Everything on screen has a JSON API (below); key controls have data-testid.
