@@ -91,7 +91,8 @@ def applied_dates(rows):
         try:
             dates.append(datetime.strptime(r.date, DATE_FMT).date())
         except ValueError:
-            raise SheetError(f"Row {r.number}: Applied but Date {r.date!r} is not {DATE_FMT}.")
+            raise SheetError(f"Row {r.number} is {r.status} but its Date is {repr(r.date) if r.date else 'empty'}: "
+                             "put the day you applied there, as YYYY-MM-DD.")
     return dates
 
 
