@@ -578,6 +578,8 @@ def update():
     """The fake `nuauto update`: the held-back jobs show up, like a scan that found new postings."""
     _need_demo()
     from nuauto import jobs
+    if not config.coop_updates():  # (Settings > Jobs > Co-op updates, like daily.main)
+        return print(f"{time.strftime('%H:%M:%S')}  co-op updates are off (Settings > Jobs): NUworks not checked", flush=True)
     today = date.today()
     new = [j for j in JOBS if j.get("held_back") and not os.path.exists(os.path.join(config.DATA_DIR, "details", f"{j['id']}.json"))]
     for step in ("list (demo: no network)", "triage", "details", "score", "category", "pool"):

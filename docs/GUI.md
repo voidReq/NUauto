@@ -58,7 +58,9 @@ again by itself). A task that is running (not an Apply run on Apply itself) show
 A question from a run (an unknown form field, an option to pick, "did it submit?") is a dialog: answers.JsonIO below.
   Today          "Finish setting up" (until setup is done), Needs attention (health problems with fix buttons), This
                  week (applied of the limit, room left, the total), Next steps (Review N new jobs; "Review N internships"
-                 when internships are on and some wait; Apply to N approved; Check for new jobs now), Waiting on you
+                 when internships are on and some wait; Apply to N approved; Check for new jobs now: with co-op updates off,
+                 "Check for new internships now" when they are on, else no button, and its line says co-op updates are
+                 off), Waiting on you
                  (until 2026-10-27 "Only you can do these"; the assistant does the company sites now, so it is just what
                  waits on you): the assistants that wait for you first (approve, answer, did it go through: its screen, or "in
                  its terminal window"), then each item with its due date, soonest first (a company site to finish, a
@@ -235,7 +237,9 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  Gmail: the read-only login for the assistant's email codes, with a link to turn the Gmail API on).
                  Jobs: What you're looking for (Setup's preferences step, the same form and save: term, year, match bars,
                  kinds of work with their bonuses and lower bars, new / Featured posting bonuses, tags; saving rebuilds
-                 the pool); Summer internships
+                 the pool); Co-op updates (local_config "coop_updates", on unless false; config.coop_updates): Turn
+                 off / on: the update's NUworks part (scan, sent applications check, the morning message's co-op lines;
+                 docs/DEPLOY.md); off, the New jobs check is off too; Summer internships
                  (optional; local_config "internships", docs/PIPELINE.md): on / off, the term as the lists name it (a new
                  year's term moves the lists' addresses with it), the match % to enter the pool (empty: the co-ops' bar),
                  each list's address (empty: not read).

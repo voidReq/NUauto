@@ -576,7 +576,7 @@ screens.home = (view) => {
     const w = st.week;
     const pct = Math.min(100, Math.round((100 * w.applied) / w.max));
     const problems = S.checks.filter((c) => c.status === "fail" || c.status === "warn");
-    const lu = st.last_update;
+    const lu = st.last_update, coopsOff = st.coop_updates === false;
     fill(view,
       st.setup_needed ? el("div", { class: "card", testid: "setup-needed" }, el("h2", { text: "Finish setting up" }),
         el("p", { class: "muted", text: "A few steps (Google, your sheet, NUworks, your resume), each checked as you go." }),
@@ -600,10 +600,12 @@ screens.home = (view) => {
               text: `Review ${plural(st.internships.review, "internship")}` }) : null,
           el("a", { class: "btn big" + (st.counts.approved && !st.counts.review ? " primary" : ""), href: "#/apply", testid: "go-apply",
             text: st.counts.approved ? `Apply to ${st.counts.approved} approved` : "No approved jobs waiting" }),
-          el("button", { class: "btn", testid: "btn-update", disabled: !!(st.task && st.task.state === "running"),
-            text: "Check for new jobs now", onclick: () => action("update") }),
-          el("p", { class: "small muted", text: lu ? `Last check ${ago(lu.time)}: ${lu.listed} new on NUworks, ${lu.pool} made your pool.` :
-            "No check for new jobs has run yet." }))),
+          // co-op updates off (Settings > Jobs): the update reads only the internships, or there is nothing to run
+          !coopsOff || (st.internships && st.internships.on) ? el("button", { class: "btn", testid: "btn-update",
+            disabled: !!(st.task && st.task.state === "running"), text: coopsOff ? "Check for new internships now" : "Check for new jobs now",
+            onclick: () => action("update") }) : null,
+          el("p", { class: "small muted", testid: "update-line", text: coopsOff ? "Co-op updates are off: NUworks is not checked for new co-ops (Settings > Jobs)." :
+            lu ? `Last check ${ago(lu.time)}: ${lu.listed} new on NUworks, ${lu.pool} made your pool.` : "No check for new jobs has run yet." }))),
       el("div", { class: "card", testid: "todo" }, el("h2", { text: "Waiting on you" }), todoList(st.todo)));
     const weekBar = view.querySelector("[data-testid=week-bar]");
     if (weekBar) weekBar.style.width = pct + "%";
@@ -2382,7 +2384,7 @@ screens.settings = async (view) => {
       el("div", { class: "card stack", testid: "prefs-settings" }, el("h2", { text: "What you're looking for" }),
         el("p", { class: "small muted", text: "Your term and year, the match a job needs to enter your pool, and the kinds of work with their ranking bonuses. Saving rebuilds your pool at once." }),
         stepBody("preferences")),
-      internCard()],
+      coopCard(), internCard()],
     applying: () => [applyingCard(), filesCard()],
     assistant: () => [assistantCard(),
       // Bitwarden unlocks in a terminal window on the laptop: its card is the laptop's only
@@ -2405,6 +2407,19 @@ screens.settings = async (view) => {
           el("div", {}, el("button", { class: "btn danger", text: "Quit NUauto", testid: "btn-quit", onclick: () => confirmBox("Quit NUauto?",
             "Closes this window's server. A running job is stopped first (like Ctrl+C).", "Quit", async () => { await api.post("/api/quit", {}).catch(() => {}); gone("NUauto has quit. Start it again from your apps menu, or run nuauto gui."); }, { danger: true }) })))],
   };
+  // Co-op updates (local_config "coop_updates", config.coop_updates): the update's NUworks part, on or off. Redrawn by
+  // itself, like the internships' card below.
+  function coopCard() {
+    const on = d.coop_updates !== false;
+    const card = el("div", { class: "card stack", testid: "coop-settings" }, el("h2", { text: "Co-op updates" }),
+      el("p", { class: "small muted", text: "Twice a day the update checks NUworks for new co-ops and scores them for your pool, asks NUworks about the applications you sent, and the morning message tells you what's new. Found your co-op? Turn it off: NUworks is not opened, and the morning message drops its co-op lines. Your sheet, pool, Review and Apply stay as they are. Summer internships have their own switch below." }),
+      el("div", { class: "row between" }, el("div", { class: "row" }, el("b", { text: "Check NUworks for co-ops" }),
+        el("span", { class: `chip ${on ? "ok" : "off"}`, text: on ? "on" : "off", testid: "coop-status" })),
+        el("button", { class: "btn small" + (on ? "" : " primary"), testid: "coop-toggle", text: on ? "Turn off" : "Turn on",
+          onclick: () => saveSettings({ coop_updates: !on }, on ? "Co-op updates: off. NUworks isn't checked until you turn them back on." :
+            "Co-op updates: on (the next update checks NUworks).", (r) => { if (r) d = r; card.replaceWith(coopCard()); }) })));
+    return card;
+  }
   // redrawn by itself after a change, so the preferences form above keeps what you typed
   function internCard() {
     const card = el("div", { class: "card stack", testid: "intern-settings" }, el("h2", { text: "Summer internships" }),
