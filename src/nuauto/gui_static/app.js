@@ -169,6 +169,9 @@ function linkOut(url, text) {
 }
 
 function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+// Internships first (state.focus, gui.focus: co-op updates off, Summer internships on): Review, Apply and Insights open on
+// the internships, Today and the menu count them.
+function internFocus() { return !!(S.state && S.state.focus === "intern"); }
 
 // Your resume and transcript: a PDF you drop or choose goes to NUauto (/api/files), which keeps its own copy in local/
 // and pushes it to the homelab. Setup's resume step and Settings > Applying > Your files.
@@ -369,7 +372,11 @@ function fixButton(c, cls = "btn small") {
 
 function renderShell() {
   const st = S.state;
-  for (const [k, v] of Object.entries(st.counts)) {
+  const was = sessionStorage.getItem("focus");  // a new focus: each screen opens on its default list again
+  if (was && was !== st.focus) ["reviewSource", "applyTab", "insightsSource"].forEach((k) => sessionStorage.removeItem(k));
+  if (st.focus) sessionStorage.setItem("focus", st.focus);
+  const counts = internFocus() ? { ...st.counts, review: st.internships.review, apply: st.internships.approved } : st.counts;
+  for (const [k, v] of Object.entries(counts)) {
     const b = $(`[data-count="${k}"]`);
     if (b) b.textContent = v ? String(v) : "";
   }
@@ -576,7 +583,7 @@ screens.home = (view) => {
     const w = st.week;
     const pct = Math.min(100, Math.round((100 * w.applied) / w.max));
     const problems = S.checks.filter((c) => c.status === "fail" || c.status === "warn");
-    const lu = st.last_update, coopsOff = st.coop_updates === false;
+    const lu = st.last_update, coopsOff = st.coop_updates === false, ii = st.internships || {}, iFocus = st.focus === "intern";
     fill(view,
       st.setup_needed ? el("div", { class: "card", testid: "setup-needed" }, el("h2", { text: "Finish setting up" }),
         el("p", { class: "muted", text: "A few steps (Google, your sheet, NUworks, your resume), each checked as you go." }),
@@ -591,13 +598,16 @@ screens.home = (view) => {
           el("p", { class: "small muted", text: (w.room ? `Room for ${w.room} more` : "Weekly limit reached; Approved jobs wait") +
             (w.next ? ` · new week ${w.next}` : "") + ` · ${w.total} of ${w.max_total} in total` })),
         el("div", { class: "card stack" }, el("h2", { text: "Next steps" }),
-          el("a", { class: "btn big" + (st.counts.review ? " primary" : ""), href: "#/review", testid: "go-review",
+          // internships first: their Review and Apply buttons only (Apply opens their tab)
+          iFocus ? null : el("a", { class: "btn big" + (st.counts.review ? " primary" : ""), href: "#/review", testid: "go-review",
             onclick: () => sessionStorage.setItem("reviewSource", "nuworks"),  // Review remembers its list: this button is the co-ops
             text: st.counts.review ? `Review ${plural(st.counts.review, "new job")}` : "Nothing new to review" }),
-          st.internships && st.internships.on && st.internships.review > 0 ?
-            el("a", { class: "btn big" + (st.counts.review || st.counts.approved ? "" : " primary"), href: "#/review", testid: "go-review-intern",
+          ii.on && (ii.review > 0 || iFocus) ?
+            el("a", { class: "btn big" + (ii.review && (iFocus || !(st.counts.review || st.counts.approved)) ? " primary" : ""), href: "#/review", testid: "go-review-intern",
               onclick: () => sessionStorage.setItem("reviewSource", "intern"),
-              text: `Review ${plural(st.internships.review, "internship")}` }) : null,
+              text: ii.review ? `Review ${plural(ii.review, "internship")}` : "No new internships to review" }) : null,
+          iFocus ? el("a", { class: "btn big" + (ii.approved && !ii.review ? " primary" : ""), href: "#/other", testid: "go-apply",
+            text: ii.approved ? `Apply to ${plural(ii.approved, "approved internship")}` : "No approved internships waiting" }) :
           el("a", { class: "btn big" + (st.counts.approved && !st.counts.review ? " primary" : ""), href: "#/apply", testid: "go-apply",
             text: st.counts.approved ? `Apply to ${st.counts.approved} approved` : "No approved jobs waiting" }),
           // co-op updates off (Settings > Jobs): the update reads only the internships, or there is nothing to run
@@ -655,6 +665,13 @@ function todoList(items) {
     if (t.kind === "company") return el("li", { testid: `todo-company-${t.row}` },
       el("div", { class: "what" }, el("b", { text: t.company }), " · company-site application ", linkOut(t.target, t.host)),
       el("div", { class: "row" }, dueChip(t), el("a", { class: "btn small", href: "#/company", text: "Open" })));
+    if (t.kind === "intern_approved") return el("li", { testid: `todo-intern-approved-${t.row}` },
+      el("div", { class: "what" }, el("b", { text: t.company }), " · ", t.title, el("span", { class: "muted", text: " · approved: start its assistant" })),
+      el("div", { class: "row" }, dueChip(t), el("a", { class: "btn small", href: "#/other", text: "Open" })));
+    if (t.kind === "intern_urgent") return el("li", { testid: `todo-intern-urgent-${t.id}` },
+      el("div", { class: "what" }, el("b", { text: t.title }), " · ", t.company, el("span", { class: "muted", text: ` · ${t.match}% · internship` })),
+      el("div", { class: "row" }, dueChip(t), el("a", { class: "btn small", href: "#/review", text: "Review",
+        onclick: () => sessionStorage.setItem("reviewSource", "intern") })));
     return el("li", { testid: `todo-urgent-${t.id}` },
       el("div", { class: "what" }, el("b", { text: t.title }), " · ", t.company, el("span", { class: "muted", text: ` · ${t.match}%` })),
       el("div", { class: "row" }, dueChip(t), el("a", { class: "btn small", href: "#/review", text: "Review",
@@ -722,7 +739,8 @@ function dropRow(t, tab) {  // tab "other": a row of the sheet's Other jobs tab
 screens.review = async (view) => {
   let mode = sessionStorage.getItem("reviewMode") || "approve";
   const interns = (S.state && S.state.internships) || { on: false };
-  let source = interns.on && sessionStorage.getItem("reviewSource") === "intern" ? "intern" : "nuworks";
+  const picked = sessionStorage.getItem("reviewSource");  // this session's choice, else internships first (internFocus)
+  let source = interns.on && (picked === "intern" || (!picked && internFocus())) ? "intern" : "nuworks";
   let jobs = [], i = 0, card = null, history = {}, shown = 0, total = 0, resumeId = null, listed = 0, loadSeq = 0;
   let all = [];  // the list the server sent (every kind of work); jobs: the part of it the kind-of-work menu picks
   let moved = false;  // you went to another job (or decided one) since the list came: a newer list keeps your place
@@ -1232,9 +1250,9 @@ function otherTabLabel() {
 }
 
 screens.apply = async (view) => {
-  const TABS = ["nuworks", "other", "assistants"];
+  const TABS = internFocus() ? ["other", "nuworks", "assistants"] : ["nuworks", "other", "assistants"];
   let tab = sessionStorage.getItem("applyTab");
-  if (!TABS.includes(tab)) tab = "nuworks";
+  if (!TABS.includes(tab)) tab = TABS[0];
   if (S.focus) { tab = S.focus === "other" ? "other" : "nuworks"; S.focus = null; }  // Today's buttons, #/company, #/other
   const data = { nuworks: null, other: null };
   const openRows = new Set();  // rows whose dropdown is open (a redraw keeps them open)
@@ -1976,7 +1994,8 @@ const SET_HEAD = { pool: "in your pool", applied: "you applied to", interview: "
 const facetId = (k) => `ins-only-${k.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 screens.insights = async (view) => {
   let d, asked = 0, only = [];
-  let source = sessionStorage.getItem("insightsSource") === "intern" ? "intern" : "nuworks";
+  const picked = sessionStorage.getItem("insightsSource");  // this session's choice, else internships first (internFocus)
+  let source = picked === "intern" || (!picked && internFocus()) ? "intern" : "nuworks";
   let pick = sessionStorage.getItem("insightsSet") || "pool";
   try { only = JSON.parse(sessionStorage.getItem("insightsOnly") || "[]"); } catch (e) { only = []; }
   async function load() {  // the newest click wins: an older answer arriving late is dropped

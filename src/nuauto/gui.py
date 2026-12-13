@@ -643,6 +643,46 @@ def intern_count():
                if r["url"] not in seen and ratings.get(r["id"], {}).get("label") != 0)
 
 
+def focus():
+    """Which jobs NUauto puts first (2026-12-13, my request): "intern" when co-op updates are off and Summer internships
+    are on (Review, Apply and Insights open on the internships; Today and the menu count them; Waiting on you has no
+    co-op items), else "nuworks"."""
+    from nuauto import intern
+    return "intern" if intern.ENABLED and not config.coop_updates() else "nuworks"
+
+
+def intern_todo(other):
+    """Today's internship items (Summer internships on): Approved internships (the Other jobs tab's rows; other: as last
+    read) closing within a week, to start their assistant; pool internships closing within 3 days that are not in the
+    tab and not rated no, to review first. The day each closes: its pool entry's (the posting's own date)."""
+    from nuauto import intern
+    if not intern.ENABLED:
+        return []
+    pool, ratings, today = intern.load("pool.json", []), jobs.load("ratings.json", {}), date.today()
+    by_url = {p["url"]: p for p in pool if p.get("url")}
+
+    def due(closes, days):
+        try:
+            day = date.fromisoformat(closes or "")
+        except ValueError:
+            return None
+        return {"closes": closes, "closes_text": jobs.closes_text(day, today), "past": False, "soon": True} \
+            if 0 <= (day - today).days <= days else None
+    out = []
+    for r in other or []:
+        p = by_url.get(intern.real_url(r.url)) if r.status == "Approved" and r.url else None
+        d = due(p.get("closes"), jobs.URGENT_DAYS) if p else None
+        if d:
+            out.append({"kind": "intern_approved", "row": r.number, "company": r.company, "title": r.title, "url": r.url, **d})
+    seen = APP.other_urls or set()
+    for p in pool:
+        d = due(p.get("closes"), 3) if p.get("url") not in seen and ratings.get(p["id"], {}).get("label") != 0 else None
+        if d:
+            out.append({"kind": "intern_urgent", "id": p["id"], "title": p["title"], "company": p["company"],
+                        "match": p["match"], "url": p["url"], **d})
+    return out
+
+
 def setup_needed():
     """From the files only (the page asks every few seconds); the Setup screen checks each step for real. Never on the
     homelab's app: setup is the laptop's (the homelab gets its settings from there)."""
@@ -690,7 +730,9 @@ def state():
         "remote_app": homelab_review(),  # (laptop) the homelab's NUauto page, when it has one
         "homelab_link": link_state(),     # (laptop) this app's link to it: start there, its sessions, its runs
         "commit": code_commit(),          # which code this machine runs (both pages show it)
-        "internships": {"on": intern.ENABLED, "term": intern.TERM, "review": intern_count()},
+        "internships": {"on": intern.ENABLED, "term": intern.TERM, "review": intern_count(),
+                        "approved": sum(1 for r in APP.other_last or [] if r.status == "Approved") if intern.ENABLED else 0},
+        "focus": focus(),
         "coop_updates": config.coop_updates(),  # off: Today's update button and line say so (Settings > Jobs)
         "assistants": sessions,
         "mode": "homelab" if config.HAS_SERVER else "local", "setup_needed": setup_needed(),
@@ -698,7 +740,7 @@ def state():
         "counts": {"review": len(todo), "approved": len(approved), "company": len(agent) + len(retry), "site": len(site),
                    "apply": len(approved) + len(agent) + len(retry),  # the Apply menu item: its rows + Company sites
                    "needs_human": len(agent) + len(other)},
-        "todo": todo_list(site, agent, soon),
+        "todo": todo_list(site, agent, soon, intern_todo(APP.other_last), coops=config.coop_updates()),
         "last_update": scans[-1] if scans else None,
         "sheet_url": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id and not config.DEMO else None,
         "task": task.view(task.total()) if task else None,
@@ -746,17 +788,20 @@ def assistant_todo():
     return out
 
 
-def todo_list(site, agent, soon):
+def todo_list(site, agent, soon, interns=(), coops=True):
     """Today's "Waiting on you": the assistants waiting for you first, then everything else soonest deadline
-    first (no deadline last). Each item once: a company-site row whose assistant waits for you is that assistant's item."""
+    first (no deadline last). Each item once: a company-site row whose assistant waits for you is that assistant's item.
+    interns: intern_todo's items. coops False (co-op updates off): no co-op items (an assistant that waits for you
+    stays, whichever tab its row is on)."""
     waiting = assistant_todo()
     busy = {(t["tab"], t["row"]) for t in waiting}
-    rest = sorted([{"kind": "site", **x} for x in site]
-                  + [{"kind": "company", **x} for x in agent if ("jobs", x["row"]) not in busy]
-                  + [{"kind": "urgent", "id": r["id"], "title": r["title"], "company": r["company"],
-                      "closes": r["closes"], "match": r["match"], "url": jobs.job_url(r["id"]),
-                      "closes_text": jobs.closes_text(date.fromisoformat(r["closes"])), "past": False, "soon": True}
-                     for r in soon],
+    co_ops = [{"kind": "site", **x} for x in site] \
+        + [{"kind": "company", **x} for x in agent if ("jobs", x["row"]) not in busy] \
+        + [{"kind": "urgent", "id": r["id"], "title": r["title"], "company": r["company"],
+            "closes": r["closes"], "match": r["match"], "url": jobs.job_url(r["id"]),
+            "closes_text": jobs.closes_text(date.fromisoformat(r["closes"])), "past": False, "soon": True}
+           for r in soon] if coops else []
+    rest = sorted(co_ops + [t for t in interns if ("other", t.get("row")) not in busy],
                   key=lambda t: t["closes"] or "9999")
     return waiting + rest
 
