@@ -259,7 +259,15 @@ assert K("https://x.com/jobs?token=1") != K("https://x.com/jobs?token=2")
 assert intern.job_number("https://careers.amd.com/careers-home/jobs/91180") == intern.job_number("https://careers.amd.com/jobs/91180?icims=1") == "91180"
 assert intern.job_number("https://job-boards.greenhouse.io/embed/job_app?for=acme&token=8489233002") == "8489233002"
 assert intern.job_number("https://x.com/careers/firmware-intern-summer-2027") == ""
-assert intern.job_number("https://acme.wd1.myworkdayjobs.com/Careers/job/Austin/Intern_R123456") == ""  # a letter before: not one
+assert intern.job_number("https://x.com/jobs/Austin/Intern_R123456") == ""  # a letter before: not one
+# Workday's: the requisition its link ends with, on each board and host (a repost's -1 left off), never the place's ZIP
+assert intern.job_number("https://acme.wd1.myworkdayjobs.com/Careers/job/Austin/Intern_R123456") == "r123456"
+assert intern.job_number("https://acme.wd5.myworkdayjobs.com/en-US/External/job/Denver-CO-80205/Data-Intern--CO_JR115433-1") \
+    == intern.job_number("https://wd5.myworkdaysite.com/recruiting/acme/Campus/job/Denver-CO/Data-Intern_JR115433") == "jr115433"
+assert intern.job_number("https://acme.wd1.myworkdayjobs.com/Careers/job/Boston-MA/Intern_REQ-020160") == "req-020160"
+U = "https://recruiting.ultipro.com/ABC1000/JobBoard/0f6a1b2c-1111-2222-3333-444455556666/OpportunityDetail?opportunityId="
+assert K(U + "aaaa0000-1111-2222-3333-444455556666") != K(U + "bbbb0000-1111-2222-3333-444455556666")  # one board, two jobs
+assert intern.job_number(U + "aaaa0000-1111-2222-3333-444455556666") == "aaaa0000-1111-2222-3333-444455556666"
 T = intern.title_key
 assert T("Software Engineering Internship - Summer 2027 (C++)") == T("Software Engineer Intern, C++") != T("Software Engineer Intern, C#")
 assert intern.same_company("Akuna Capital", "Akuna Capital University") and intern.same_company("Acme, Inc.", "acme")
@@ -310,15 +318,50 @@ later, _ = intern.mark_dupes(later)
 assert later[VID(3)]["dup_of"] == ID(23) and later[VID(1)]["dup_of"] == ID(21) and later[VID(1)]["active"] is False
 assert later[ID(21)]["active"] and later[ID(23)]["active"] is False
 
+
+def lst(i, key, title, url, active=True, seen="2026-12-01", company="Acme", places=("Austin, TX",)):
+    return {"id": i, "list": key, "title": title, "url": url, "company": company, "locations": list(places),
+            "active": active, "first_seen": seen}
+
+
+# one list's job reworded (its first wording closed) keeps its link; a Workday job on another host, by its requisition;
+# a link with a number that different jobs on one list share (a job board) is no job's
+A = "https://www.jobs.example.com/en/jobs/10567914/software-development-engineer-intern-embedded-systems"
+W = "https://acme.wd5.myworkdayjobs.com/External/job/Denver-CO-80205/"
+B = "https://recruiting.ultipro.com/ABC1000/JobBoard/0f6a1b2c-1111-2222-3333-444455556666"
+same, _ = intern.mark_dupes({x["id"]: x for x in [
+    lst("s1", "simplify", "Software Engineer Intern - Embedded Systems", A.replace("www.", "")),
+    lst("v1", "vansh", "Software Engineer Intern, Embedded Systems", A, active=False),
+    lst("v2", "vansh", "Software Development Engineer Intern, Embedded Systems", A, seen="2026-12-02"),
+    lst("z1", "zshah", "Software Development Engineer Intern (Embedded Systems) - Summer 2027 (USA)", A, seen="2026-12-03"),
+    lst("s2", "simplify", "Data Intern", W + "Data-Intern_JR115433"),
+    lst("s3", "simplify", "Grid Data Intern", W + "Grid-Data-Intern_JR115742-1"),  # the same ZIP code: another job
+    lst("z2", "zshah", "Data Analytics Intern",
+        "https://wd5.myworkdaysite.com/recruiting/acme/Campus/job/Denver-CO/Data-Intern_JR115433", seen="2026-12-03"),
+    lst("v3", "vansh", "Analyst Intern", B), lst("v4", "vansh", "Security Intern", B),
+    lst("s4", "simplify", "Developer Intern", B, seen="2026-12-02")]})
+assert {i: x["dup_of"] for i, x in same.items() if x.get("dup_of")} == {"v1": "s1", "v2": "s1", "z1": "s1", "z2": "s2"}
+# zshah101's list has a row per opening: the same company, title and places again (the first open) is shown once
+C = "https://jobs.example.net/jobs/R2026822"
+reps, n_reps = intern.mark_dupes({x["id"]: x for x in [
+    lst("z3", "zshah", "Cybersecurity Intern", C + "88"), lst("z4", "zshah", "Cybersecurity Intern - Summer 2027", C + "65"),
+    lst("z5", "zshah", "Cybersecurity Intern", C + "72", places=("Remote",)),  # another place: another job
+    lst("v5", "vansh", "Data Intern", "https://x.example.com/jobs/77701"), lst("v6", "vansh", "Data Intern", "https://x.example.com/jobs/77702")]})
+assert {i: x["dup_of"] for i, x in reps.items() if x.get("dup_of")} == {"z4": "z3"} and n_reps == 1  # (not vanshb03's)
+reps, _ = intern.mark_dupes({x["id"]: x for x in [lst("z3", "zshah", "Cybersecurity Intern", C + "88", active=False),
+                                                   lst("z4", "zshah", "Cybersecurity Intern", C + "65")]})
+assert not reps["z4"].get("dup_of")  # the first one closed: this one is shown
+
 # ---------------------------------------------------------------- zshah101's list: its own format, turned into listings
 
 
 def zs(n, title="Security Engineer Intern", season="Summer 2027", seasons=None, is_open=True, url=None,
-       location="Boston, Massachusetts, USA", company=None, sponsorship="unknown", category="Security"):
+       location="Boston, Massachusetts, USA", company=None, sponsorship="unknown", category="Security",
+       seen="2026-12-13T19:00:00Z"):
     return {"id": f"greenhouse:co{n}:{9000000 + n}", "board_key": f"greenhouse:co{n}", "company": company or f"Co{n}",
             "title": title, "season": season, "seasons": seasons, "is_open": is_open, "location": location,
             "url": url or f"https://job-boards.greenhouse.io/co{n}/jobs/{9000000 + n}", "category": category,
-            "sponsorship": sponsorship, "posted_at": "2026-12-01T00:00:00Z", "last_seen_at": "2026-12-13T19:00:00Z",
+            "sponsorship": sponsorship, "posted_at": "2026-12-01T00:00:00Z", "last_seen_at": seen,
             "source": "greenhouse", "skills": ["Python"]}
 
 
@@ -339,6 +382,12 @@ for bad in ({"a": 1}, {"a": {"title": "no is_open"}}, "text", None):
         pass
 z_raw = intern.as_listings(z_file)
 assert [intern.in_term(x) for x in z_raw] == [True, False, True, True, True, True]  # "Not stated": no term, never guessed
+# open: only if its list saw it on the job site within 30 days of its newest sighting (it keeps jobs it can't check open)
+fresh = intern.as_listings({"a": zs(7, seen="2026-11-13T23:00:00Z"), "b": zs(8, seen="2026-11-12T08:00:00Z"), "c": zs(9),
+                            "d": {**zs(10), "last_seen_at": None}})
+assert [x["active"] for x in fresh] == [True, False, True, False], fresh
+assert intern.from_zshah(zs(8, seen="2026-11-12T08:00:00Z"))["active"]  # (alone: nothing to compare with)
+assert [x["active"] for x in intern.as_listings({"a": {**zs(1), "last_seen_at": None}})] == [True]  # (a file without them)
 z5 = intern.slim(z_raw[4], "zshah")
 assert z5["locations"] == ["Santa Clara, CA", "New York, NY"] and z5["sponsorship"] == "U.S. Citizenship is Required", z5
 assert z5["category"] == "AI/ML/Data" and z5["posted"] == "2026-12-01" and z5["updated"] == "2026-12-13" and z5["degrees"] == []
@@ -466,6 +515,10 @@ got_new, _ = intern.refresh(logged.append)
 assert set(got_new) == {ZID(1), ZID(3), ZID(5)}, got_new
 assert intern.load("listings.json", {})[ZID(6)]["dup_of"] == ID(21) and intern.load("source.json", {})["zshah"]["etag"]
 assert "zshah101's list: 3 open for Summer 2027 (and 1 another list had first), 3 new, 0 closed" in logged, logged[-3:]
+FILES["/zshah.json"] = {**z_file, "x": {**zs(11, company="Co1"), "posted_at": "2026-12-05"}}  # job 1 opened again: not new
+assert intern.refresh(logged.append)[0] == []
+assert "zshah101's list: 3 open for Summer 2027 (and 1 another list had first, 1 more opening of a job it lists), 0 new, " \
+    "0 closed" in logged, logged[-3:]
 lsrv.shutdown()
 intern.LIST_URLS = real_urls
 for name in ("listings.json", "source.json"):
@@ -625,7 +678,15 @@ by = {r["id"]: r for r in pool}
 assert set(by) == {ID(6)}, by.keys()
 assert by[ID(6)]["threshold"] == 60 and by[ID(6)]["url"] == "https://jobs.example.com/6" and by[ID(6)]["source"] == "simplify"
 assert by[ID(6)]["rank"] == 62 + 10 + 20  # match + Boston + security
-assert "apply on company site too?" not in by[ID(6)]["flags"]
+assert "apply on company site too?" not in by[ID(6)]["flags"] and "US citizens only" not in by[ID(6)]["flags"]
+# another list's copy of the same job says US citizens only: the one shown says so too
+real = intern.load("listings.json", {})
+intern.save("listings.json", {**real, "szcopy": {**real[ID(6)], "id": "szcopy", "list": "zshah", "dup_of": ID(6),
+                                                  "sponsorship": "U.S. Citizenship is Required"}})
+assert "US citizens only" in {r["id"]: r for r in intern.build_pool()}[ID(6)]["flags"]
+intern.save("listings.json", real)
+assert intern.citizens_only({"a": {"sponsorship": "Other"}, "b": {"sponsorship": "U.S. Citizenship is Required", "dup_of": "c"},
+                             "c": {"dup_of": "a"}, "d": {"sponsorship": "U.S. Citizenship is Required"}}) == {"a", "d"}
 jobs.save("ratings.json", {ID(9): {"label": 1, "date": "2026-10-01"}})  # rated yes: kept below the bar
 pool = intern.build_pool()
 assert {r["id"] for r in pool} == {ID(6), ID(9)} and "kept: rated yes" in {r["id"]: r for r in pool}[ID(9)]["flags"]

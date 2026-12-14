@@ -227,7 +227,8 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_doctor_remote   doctor.check_remote_assist          test_health   health.py's checks
   test_insights  Insights numbers, sets, facets, interview rate         test_selftest  `nuauto selftest`          test_setup  the wizard (onboard.py)
   test_intern    internship pool, postings.py (links, parsing, close dates, the network guard, fetch tries, redate),
-                 short links, zshah101's format (as_listings, places), Review queue
+                 short links, zshah101's format (as_listings, places, 30 days seen), the same job on several lists
+                 (Workday requisitions, reworded titles, repeat openings, US citizens only from any list), Review queue
   test_assist    the agent's guard, answer bank, slots, passwords, uploads, by-hand rows
   test_accounts  accounts.py: sites, Bitwarden export / import of your own logins
   test_mail      mail.py: Gmail's format, which mail counts, the `email` command

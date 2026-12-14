@@ -139,7 +139,10 @@ zshah101's has no such part and stays as it is); off saves false.
   inactive; an approved one that closes is named in the next morning message (intern.closed_notice). Ids: "s..."
   Simplify's, "sv..." vanshb03's, "sz..." zshah101's (20 hex digits of its id's SHA-1: its ids hold the posting's path).
 - zshah101's format (intern.as_listings / from_zshah): an object, its job id -> job, turned into listings like the
-  others': company, title, url, is_open -> active, posted_at -> posted, its sponsorship words as Simplify's ("citizens-only"
+  others': company, title, url, is_open -> active (only if it saw the job on the company's job site within 30 days of
+  its newest sighting, intern.seen_lately: it keeps a job open while it can't read that site in full; 2026-12-13, found
+  in review: it had read no Workday site since mid-November, and the jobs it last saw in September and October that
+  were checked were gone), posted_at -> posted, its sponsorship words as Simplify's ("citizens-only"
   = "U.S. Citizenship is Required", so the "US citizens only" flag works), "Data & ML/AI" = "AI/ML/Data" (it also has
   "Security"), no degrees (open). Its places are read as "City, ST" (intern.place: "Seattle, Washington, USA",
   "USA, CA, Santa Clara", Workday's "US-IA-CEDAR RAPIDS-131 ~ ...", "Atlanta GA", "New York City"; one it can't read
@@ -154,10 +157,16 @@ zshah101's has no such part and stays as it is); off saves false.
   (assist.other_target), so several such rows run side by side. The sheet's cells are never rewritten.
 - Dedupe (intern.mark_dupes): the same job on several lists is kept once: the listing seen first (the same day: the
   earlier list in intern.LISTS, Simplify's, vanshb03's, zshah101's) stays, the other gets dup_of and is left out of everything. Once a duplicate, always. The same job =
-  the same posting link (no www / case / tracking / trailing /apply / locale), or the same company and job number in
-  the link on another host, or the same company ("Acme Capital" = "Acme Capital University") and title (punctuation,
-  season, year and internship/intern ignored) in the same place (a shared state, or "United States" / none on one
-  side) while the first one is open. A link or number several titles on one list share is a careers page, not a job.
+  the same posting link (no www / case / tracking / trailing /apply / locale; UltiPro's opportunityId and Taleo's rid
+  stay: they name the job), or the same company and job number in the link on another host (Workday's: the requisition
+  the link ends with, "..._JR115742-1" = jr115742 on each of a company's boards and hosts, never the ZIP code in the
+  place part), or the same company ("Acme Capital" = "Acme Capital University") and title (punctuation, season, year
+  and internship/intern ignored) in the same place (a shared state, or "United States" / none on one side) while the
+  first one is open. A link with no number that several titles on one list share is a careers page, not a job; one with
+  a number is a job board only when its titles there name different jobs (intern.alike: one list rewording a job, or
+  listing it on two of the company's boards, keeps it a job: 2026-12-13, found in review, it had hidden such jobs'
+  copies from matching). zshah101's list has a row per opening (intern.REPEATS): its own row with the same company,
+  title and places while the first is open is one more opening, shown once (the same day: the earlier posted first).
 - Steps: 1. the lists. Rules (intern.rules): not a duplicate, still open on its list, open to undergraduates
   (degrees list a Bachelor's, or none). 2. Claude triage on titles (prompts/INTERN_TRIAGE_PROMPT.md, same student /
   keep / drop text as the co-ops): drops only clearly unrelated roles; kept ones get a fit (high / medium / low),
@@ -180,7 +189,8 @@ zshah101's has no such part and stays as it is); off saves false.
   your bar, one_year_up = threshold_above, two_years_up / grad = dropped; the sentence used is kept (year_text).
   4b. Claude category (CATEGORY_PROMPT.md). 5. pool (intern.build_pool): the internships' own bar (or the co-ops'), a
   kind's lower bar if it is lower, bonuses as above (home state, kind, tags); same "kept: rated yes". Flags: posted 45+
-  days ago, US citizens only (the list's sponsorship text), mentions graduation, vague posting, the posting looks
+  days ago, US citizens only (the sponsorship text of any list that has the job, intern.citizens_only: zshah101's reads
+  it from the posting), mentions graduation, vague posting, the posting looks
   closed, a year further along.
 - Review (GUI: the source switch; terminal: `nuauto intern approve` / `rate`): ordered like the co-ops (jobs closing
   within 7 days first, when the posting says when; then your Proposed Other jobs rows; then score, half taste once
