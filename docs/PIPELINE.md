@@ -118,21 +118,35 @@ YOUR RATINGS (taste model)
   u back one job, o open in browser, q quit. In approve mode y = approve. Every answer is saved at once.
 
 SUMMER INTERNSHIPS (intern.py + postings.py; `nuauto intern ...`)
-A second pool for jobs that are not on NUworks, from two public lists: SimplifyJobs' and vanshb03's Summer 2027
+A second pool for jobs that are not on NUworks, from three public lists: SimplifyJobs' and vanshb03's Summer 2027
 lists (github.com/SimplifyJobs/Summer2027-Internships and github.com/vanshb03/Summer2027-Internships, dev branch,
-.github/scripts/listings.json; same file format).
+.github/scripts/listings.json; same file format), and (2026-12-13, my request: more security roles) zshah101's automated
+list (github.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships, main branch, data/jobs.json; MIT
+license; its code reads each company's own job board several times a day; its own format, see Lists below).
 On when local_config.json has "internships" (an object; {} = intern.DEFAULTS): "term" "Summer 2027"; "lists"
-{"simplify": url, "vansh": url} ("" = not read); "fetch_per_run" 300 postings read by plain requests;
+{"simplify": url, "vansh": url, "zshah": url} ("" = not read; a key left out = the default address); "fetch_per_run" 300 postings read by plain requests;
 "browser_per_run" 40 by the hidden browser; "score_per_run" 120 scored; "threshold" (None = the co-ops' bar). Set in
 the GUI too (Settings > Jobs, or setup's optional step): on / off, the term, the bar, each list's address (a new
-year's lists are new repos: changing the term moves the addresses with it); off saves false.
+year's lists are new repos: changing the term moves Simplify's and vanshb03's addresses with it, "Summer2027" in them;
+zshah101's has no such part and stays as it is); off saves false.
 - Runs: `nuauto intern update`, on the homelab every 2 hours (nuauto-intern.timer, :40 on even hours New York) and after
   each NUworks update (daily.py); one at a time (data/intern/update.lock). Each list is downloaded only when it
   changed (ETag); one that can't be read is skipped. Each step does only new work, a limited amount per run: the first
   runs work through the backlog, best titles (fit) and newest first (intern.priority).
 - Lists: a listing counts when it is for the term (Simplify's "terms"; vanshb03's has only a season, "Summer", on a
-  list whose address says the term's year). One its list closes (or drops) stays, marked inactive; an approved one
-  that closes is named in the next morning message (intern.closed_notice). Ids: "s..." Simplify's, "sv..." vanshb03's.
+  list whose address says the term's year; zshah101's: the cycle(s) the posting itself names, "Not stated" = none, never
+  guessed: its own audit found the guess wrong every time it could check). One its list closes (or drops) stays, marked
+  inactive; an approved one that closes is named in the next morning message (intern.closed_notice). Ids: "s..."
+  Simplify's, "sv..." vanshb03's, "sz..." zshah101's (20 hex digits of its id's SHA-1: its ids hold the posting's path).
+- zshah101's format (intern.as_listings / from_zshah): an object, its job id -> job, turned into listings like the
+  others': company, title, url, is_open -> active (only if it saw the job on the company's job site within 30 days of
+  its newest sighting, intern.seen_lately: it keeps a job open while it can't read that site in full; 2026-12-13, found
+  in review: it had read no Workday site since mid-November, and the jobs it last saw in September and October that
+  were checked were gone), posted_at -> posted, its sponsorship words as Simplify's ("citizens-only"
+  = "U.S. Citizenship is Required", so the "US citizens only" flag works), "Data & ML/AI" = "AI/ML/Data" (it also has
+  "Security"), no degrees (open). Its places are read as "City, ST" (intern.place: "Seattle, Washington, USA",
+  "USA, CA, Santa Clara", Workday's "US-IA-CEDAR RAPIDS-131 ~ ...", "Atlanta GA", "New York City"; one it can't read
+  stays as written), so states, same_place and your home state work as for the others.
 - Short links (2026-10-26, my request): vanshb03's list gives go.vansh.nyc/<code> links, not the posting's. Each update
   asks where each new one leads (intern.real_links: its redirect only, the posting is not opened; 0.2 s apart; public
   addresses only; 5 failures in a row and the rest wait for the next run) and the listing keeps the posting's own link
@@ -141,12 +155,18 @@ year's lists are new repos: changing the term moves the addresses with it); off 
   new Other jobs rows all use the real link. A sheet row added earlier with a short link is matched through links.json
   (intern.real_url: Review leaves it out, closed_notice finds it), and the assistant opens and holds the real job site
   (assist.other_target), so several such rows run side by side. The sheet's cells are never rewritten.
-- Dedupe (intern.mark_dupes): the same job on both lists is kept once: the listing seen first (the same day:
-  Simplify's) stays, the other gets dup_of and is left out of everything. Once a duplicate, always. The same job =
-  the same posting link (no www / case / tracking / trailing /apply / locale), or the same company and job number in
-  the link on another host, or the same company ("Acme Capital" = "Acme Capital University") and title (punctuation,
-  season, year and internship/intern ignored) in the same place (a shared state, or "United States" / none on one
-  side) while the first one is open. A link or number several titles on one list share is a careers page, not a job.
+- Dedupe (intern.mark_dupes): the same job on several lists is kept once: the listing seen first (the same day: the
+  earlier list in intern.LISTS, Simplify's, vanshb03's, zshah101's) stays, the other gets dup_of and is left out of everything. Once a duplicate, always. The same job =
+  the same posting link (no www / case / tracking / trailing /apply / locale; UltiPro's opportunityId and Taleo's rid
+  stay: they name the job), or the same company and job number in the link on another host (Workday's: the requisition
+  the link ends with, "..._JR115742-1" = jr115742 on each of a company's boards and hosts, never the ZIP code in the
+  place part), or the same company ("Acme Capital" = "Acme Capital University") and title (punctuation, season, year
+  and internship/intern ignored) in the same place (a shared state, or "United States" / none on one side) while the
+  first one is open. A link with no number that several titles on one list share is a careers page, not a job; one with
+  a number is a job board only when its titles there name different jobs (intern.alike: one list rewording a job, or
+  listing it on two of the company's boards, keeps it a job: 2026-12-13, found in review, it had hidden such jobs'
+  copies from matching). zshah101's list has a row per opening (intern.REPEATS): its own row with the same company,
+  title and places while the first is open is one more opening, shown once (the same day: the earlier posted first).
 - Steps: 1. the lists. Rules (intern.rules): not a duplicate, still open on its list, open to undergraduates
   (degrees list a Bachelor's, or none). 2. Claude triage on titles (prompts/INTERN_TRIAGE_PROMPT.md, same student /
   keep / drop text as the co-ops): drops only clearly unrelated roles; kept ones get a fit (high / medium / low),
@@ -169,7 +189,8 @@ year's lists are new repos: changing the term moves the addresses with it); off 
   your bar, one_year_up = threshold_above, two_years_up / grad = dropped; the sentence used is kept (year_text).
   4b. Claude category (CATEGORY_PROMPT.md). 5. pool (intern.build_pool): the internships' own bar (or the co-ops'), a
   kind's lower bar if it is lower, bonuses as above (home state, kind, tags); same "kept: rated yes". Flags: posted 45+
-  days ago, US citizens only (the list's sponsorship text), mentions graduation, vague posting, the posting looks
+  days ago, US citizens only (the sponsorship text of any list that has the job, intern.citizens_only: zshah101's reads
+  it from the posting), mentions graduation, vague posting, the posting looks
   closed, a year further along.
 - Review (GUI: the source switch; terminal: `nuauto intern approve` / `rate`): ordered like the co-ops (jobs closing
   within 7 days first, when the posting says when; then your Proposed Other jobs rows; then score, half taste once

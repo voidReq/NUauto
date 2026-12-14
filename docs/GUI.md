@@ -250,7 +250,7 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  off / on: the update's NUworks part (scan, sent applications check, the morning message's co-op lines;
                  docs/DEPLOY.md); off, the New jobs check is off too; Summer internships
                  (optional; local_config "internships", docs/PIPELINE.md): on / off, the term as the lists name it (a new
-                 year's term moves the lists' addresses with it), the match % to enter the pool (empty: the co-ops' bar),
+                 year's term moves Simplify's and vanshb03's addresses with it; zshah101's stays as it is), the match % to enter the pool (empty: the co-ops' bar),
                  each list's address (empty: not read).
                  Applying: "Applying on NUworks": applications per week (the weekly cap, 1 to sheet.MAX_PER_WEEK_CEILING =
                  30), week start, the resume NUauto picks (resume label), a link to your sheet (another sheet: Setup); Your

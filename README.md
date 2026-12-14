@@ -12,8 +12,10 @@ submits the approved ones for you. Not affiliated with Northeastern, NUworks or 
 It stops and asks you when a form has a question with no saved answer, and never writes free text. Jobs that send
 you to the company's own site, or aren't on NUworks at all, go to a Claude agent in a visible browser
 (`nuauto assist`): it fills the form, and asks you before it submits anything. Summer internships (from
-[SimplifyJobs'](https://github.com/SimplifyJobs/Summer2027-Internships) and
-[vanshb03's](https://github.com/vanshb03/Summer2027-Internships) lists) can be turned on in Settings > Jobs.
+[SimplifyJobs'](https://github.com/SimplifyJobs/Summer2027-Internships),
+[vanshb03's](https://github.com/vanshb03/Summer2027-Internships) and
+[zshah101's](https://github.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships) lists) can be
+turned on in Settings > Jobs.
 
 ## Install
 

@@ -402,6 +402,7 @@ try:
     ii = post("/api/settings", {"internships": {"on": True, "term": " Summer  2028 ", "threshold": "62",
                                                 "lists": {"simplify": "https://raw.example.com/S2028/listings.json", "vansh": ""}}})["internships"]
     assert ii["on"] and ii["term"] == "Summer 2028" and ii["threshold"] == 62 and ii["lists"]["vansh"] == ""
+    assert ii["names"]["zshah"] == "zshah101's list" and ii["lists"]["zshah"].endswith("/data/jobs.json")  # the third list's default
     assert get("/api/state")["internships"]["term"] == "Summer 2028"                  # this process took it at once
     assert post("/api/settings", {"internships": {"on": True, "threshold": ""}})["internships"]["threshold"] is None
     assert post("/api/settings", {"internships": {"on": False}})["internships"]["on"] is False

@@ -1,7 +1,8 @@
-"""Summer 2027 internships from public lists (SimplifyJobs' github.com/SimplifyJobs/Summer2027-Internships, and
-vanshb03's github.com/vanshb03/Summer2027-Internships; a job on both is kept once): a second pool, built like the
-NUworks co-op pool (jobs.py), for jobs that are not on NUworks. Approved ones go in the sheet's Other
-jobs tab (no weekly or total cap); `nuauto assist other <row>` applies on the company's site.
+"""Summer 2027 internships from public lists (SimplifyJobs' github.com/SimplifyJobs/Summer2027-Internships,
+vanshb03's github.com/vanshb03/Summer2027-Internships and zshah101's automated list
+github.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships; a job on several is kept once): a
+second pool, built like the NUworks co-op pool (jobs.py), for jobs that are not on NUworks. Approved ones go in the
+sheet's Other jobs tab (no weekly or total cap); `nuauto assist other <row>` applies on the company's site.
 
   nuauto intern update     check the lists (each downloaded only when it changed; the same job on two lists is
                            kept once, from the list that had it first), then: rules -> Claude triage (titles:
@@ -21,6 +22,7 @@ On when local_config.json has "internships" (an object; {} = the defaults in DEF
 anything. Data in data/intern/; ratings share data/ratings.json (internship ids start with "s").
 """
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -34,10 +36,11 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from nuauto import config
 from nuauto import jobs
 
-# The lists, in this order (a job both have, seen the same day, is kept from the earlier one): key, name, id prefix.
-# Both use the same listings.json format; vanshb03's has no term per listing, only a season ("Summer"): its year is the
-# one in the list's address.
-LISTS = (("simplify", "Simplify's list", "s"), ("vansh", "vanshb03's list", "sv"))
+# The lists, in this order (a job two have, seen the same day, is kept from the earlier one): key, name, id prefix.
+# Simplify's and vanshb03's use the same listings.json format; vanshb03's has no term per listing, only a season
+# ("Summer"): its year is the one in the list's address. zshah101's (data/jobs.json: read by its own code from the
+# companies' job boards several times a day) has its own format: as_listings turns it into theirs.
+LISTS = (("simplify", "Simplify's list", "s"), ("vansh", "vanshb03's list", "sv"), ("zshah", "zshah101's list", "sz"))
 NAMES = {k: name for k, name, _ in LISTS}
 PREFIXES = {k: prefix for k, _, prefix in LISTS}
 DEFAULTS = {
@@ -45,6 +48,8 @@ DEFAULTS = {
     "lists": {  # each list's file ("" = not read)
         "simplify": "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
         "vansh": "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json",
+        "zshah": "https://raw.githubusercontent.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships/"
+                 "main/data/jobs.json",
     },
     "fetch_per_run": 300,   # postings read per run by plain requests (about a second each)
     "browser_per_run": 40,  # ...and by the hidden browser, for pages built by JavaScript (10-20 s each)
@@ -103,8 +108,9 @@ def load_details():
 # ---------------------------------------------------------------- the lists (pure parts: offline-tested)
 
 def listing_id(list_id, prefix="s"):
-    """Our id for a listing: the list's prefix ("s" Simplify's, "sv" vanshb03's) + its id without dashes (letters and
-    digits only, like NUworks ids). Simplify's ids are hex, so no "s" id ever starts with "sv"."""
+    """Our id for a listing: the list's prefix ("s" Simplify's, "sv" vanshb03's, "sz" zshah101's) + its id without
+    dashes (letters and digits only, like NUworks ids). Simplify's ids are hex (and zshah101's: as_listings), so no "s"
+    id ever starts with "sv" or "sz"."""
     return prefix + re.sub(r"[^0-9a-z]", "", str(list_id).lower())
 
 
@@ -126,6 +132,9 @@ def clean_url(url):
 
 
 def _day(ts):
+    """A listing's date: a Unix time (Simplify's, vanshb03's) or an ISO date and time (zshah101's: its day as written)."""
+    if isinstance(ts, str) and re.match(r"20\d\d-\d\d-\d\d", ts):
+        return ts[:10]
     try:
         return date.fromtimestamp(int(ts)).isoformat()
     except (TypeError, ValueError, OSError):
@@ -150,6 +159,86 @@ def in_term(sim, year=None):
         return TERM in (sim.get("terms") or [])
     season, term_year = TERM.split()[0].lower(), TERM.split()[-1]
     return year == term_year and season in [s.strip().lower() for s in str(sim.get("season") or "").split("/")]
+
+
+# zshah101's list in the others' words
+ZSHAH_SPONSORSHIP = {"citizens-only": "U.S. Citizenship is Required", "no-sponsorship": "Does Not Offer Sponsorship",
+                     "offers": "Offers Sponsorship"}
+ZSHAH_CATEGORIES = {"Data & ML/AI": "AI/ML/Data", "Other": ""}  # Software, Hardware, Quant, Security: the same words
+ZSHAH_SEEN_DAYS = 30  # open only if its list saw it on the job site this recently (from_zshah)
+
+
+def place(text):
+    """One of zshah101's places as the other lists write them: "City, ST" where it can be read (see places)."""
+    from nuauto import insights
+    p = re.sub(r"\s*\([^)]*\)$", "", str(text or "").strip())  # "New York, NY (Hybrid)"
+    p = re.sub(r"(?<=\S)[\s,-]+(USA|US|U\.S\.|United States( of America)?)$", "", p, flags=re.I)  # "..., USA"
+    m = (re.fullmatch(r"(?:USA|US|United States),\s*([^,]+),\s*([^,]+)", p)  # "USA, CA, Santa Clara"
+         or re.fullmatch(r"(?:USA|US) ([A-Z]{2}) (.+)", p)                   # "USA LA Bossier City"
+         or re.fullmatch(r"US-([A-Z]{2})-([^-~]+?)\s*(?:[-~].*)?", p))       # "US-IA-CEDAR RAPIDS-131 ~ 5450 C Ave NE"
+    if m:
+        city = m.group(2).strip()
+        p = f"{city.title() if city.isupper() else city}, {m.group(1).strip()}"
+    elif re.fullmatch(r"New York( City)?", p, flags=re.I):
+        p = "New York, NY"
+    else:
+        p = re.sub(r"^([A-Za-z .'-]+?) ([A-Z]{2})$", r"\1, \2", p)  # "Atlanta GA"
+    parts = [x.strip() for x in p.split(",") if x.strip()]
+    codes = {**{name.lower(): code for code, name in insights.STATES.items()}, "district of columbia": "DC"}
+    if len(parts) > 1 and parts[-1].lower() in codes:
+        parts[-1] = codes[parts[-1].lower()]  # "Seattle, Washington" -> "Seattle, WA"
+    return ", ".join(parts)
+
+
+def places(text):
+    """zshah101's places ("Seattle, Washington, USA; New York, NY (Hybrid)") as the other lists write them ("Seattle, WA",
+    "New York, NY"): one per ";", each read by place. So states_of, same_place and your home state read them like the
+    others' (a place it can't read stays as written)."""
+    out = []
+    for p in str(text or "").split(";"):
+        p = place(p)
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def seen_lately(job, newest):
+    """Whether zshah101's list saw the job on its job site within ZSHAH_SEEN_DAYS of its newest sighting of any job
+    (newest; "": no check). Its list keeps a job open until two complete reads of the site miss it, so on a site it
+    can't read in full (too many jobs, or refused) a long-gone job stays open: on 2026-12-13 it had read no Workday site
+    since mid-November, and the jobs it last saw in September and October that were checked were gone."""
+    if not newest:
+        return True
+    try:
+        return (date.fromisoformat(str(newest)[:10]) - date.fromisoformat(str(job.get("last_seen_at"))[:10])).days \
+            <= ZSHAH_SEEN_DAYS
+    except ValueError:
+        return False
+
+
+def from_zshah(job, newest=""):
+    """One job of zshah101's list as a listing of listings.json's format. Terms: only what the posting itself names
+    ("Not stated" = none: never guessed, so it counts for no term). Open: its is_open, if seen lately (seen_lately).
+    Its id has the posting's path in it (up to 160 letters), so ours is the first 20 hex digits of its SHA-1."""
+    terms = job.get("seasons") or [job.get("season")]
+    return {"id": hashlib.sha1(str(job["id"]).encode()).hexdigest()[:20] if job.get("id") else None,
+            "company_name": job.get("company"), "title": job.get("title"), "locations": places(job.get("location")),
+            "url": job.get("url"), "category": ZSHAH_CATEGORIES.get(job.get("category"), job.get("category") or ""),
+            "degrees": [], "sponsorship": ZSHAH_SPONSORSHIP.get(job.get("sponsorship"), "Other"),
+            "date_posted": job.get("posted_at"), "date_updated": job.get("last_seen_at"),
+            "active": job.get("is_open") is True and seen_lately(job, newest),
+            "terms": [t for t in terms if t and t != "Not stated"]}
+
+
+def as_listings(data):
+    """A list's file as listings (listings.json's format): Simplify's and vanshb03's are already; zshah101's (an
+    object: its job id -> job) is turned into them. ValueError for anything else."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict) and all(isinstance(x, dict) and "is_open" in x for x in data.values()):
+        newest = max((str(x.get("last_seen_at") or "") for x in data.values()), default="")
+        return [from_zshah(x, newest) for x in data.values()]
+    raise ValueError(f"not a list of listings ({type(data).__name__})")
 
 
 def merge(listings, data, today=None, key="simplify", year=None):
@@ -283,7 +372,8 @@ def real_links(listings, log=print):
 # ---------------------------------------------------------------- the same job on two lists
 
 JOB_PARAMS = {"gh_jid", "token", "for", "jr_id", "job", "jobid", "job_id", "jid", "id", "pid", "req", "reqid",
-              "jobcode", "career_job_req_id"}  # parts of a link's query that name the job (the rest: tracking, layout)
+              "jobcode", "career_job_req_id", "opportunityid", "rid"}  # parts of a link's query that name the job (the
+# rest: tracking, layout). UltiPro's opportunityId and Taleo's rid: without them every job on that board had one link.
 COMPANY_SUFFIXES = {"inc", "llc", "ltd", "corp", "corporation", "co", "company", "plc", "lp", "llp", "the"}
 TITLE_WORDS = {"internship": "intern", "engineering": "engineer", "development": "developer"}
 
@@ -297,12 +387,21 @@ def url_key(url):
 
 
 JOB_NUMBER_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![0-9a-z])\d{5,}(?![0-9a-z])")
+WORKDAY_HOSTS = re.compile(r"(^|\.)myworkday(jobs|site)\.com$")
 
 
 def job_number(url):
     """The job's number in its link (the last 5+ digit number or id like 0f6a1b2c-1111-...), or "": the same posting
-    on two hosts (careers.example.com/jobs/91180?icims=1, careers.example.com/careers-home/jobs/91180) has the same one."""
-    found = JOB_NUMBER_RE.findall(url_key(url).split("/", 1)[-1])
+    on two hosts (careers.example.com/jobs/91180?icims=1, careers.example.com/careers-home/jobs/91180) has the same one.
+    Workday's: the requisition its link ends with ("..._JR115742-1": jr115742, a repost's -1 left off), the same on
+    each of a company's Workday boards and hosts; never the ZIP code in the place part ("/job/Denver-CO-80205/...")."""
+    host, _, rest = url_key(url).partition("/")
+    if WORKDAY_HOSTS.search(host):
+        m = re.search(r"_([a-z0-9-]+)$", rest.split("?")[0])
+        req = re.sub(r"-\d{1,2}$", "", m.group(1)) if m else ""
+        if len(req) >= 4 and re.search(r"\d", req):
+            return req
+    found = JOB_NUMBER_RE.findall(rest)
     return found[-1] if found else ""
 
 
@@ -344,23 +443,40 @@ def same_company(a, b):
     return n > 0 and a[:n] == b[:n]
 
 
+def alike(a, b):
+    """Two title_keys that one job can have on one list (reworded later, or on two of the company's boards): one's
+    words are all in the other's, in any order ("firmware engineer intern" / "firmware engineer intern ms")."""
+    a, b = set(a.split()), set(b.split())
+    return a <= b or b <= a
+
+
+REPEATS = {"zshah"}  # lists with a row per requisition (zshah101's "N openings": the same title and place, opened again)
+
+
 def mark_dupes(listings):
     """Each job once: a listing that another list had first (seen earlier; on the same day the earlier list in LISTS)
     gets dup_of = that listing's id, and rules() leaves it out. The same job = the same posting link or the same company
-    and job number in the link (another host), except a link or number that several titles on one list share (a careers
-    page, not a job); or the same company and title in the same place (same_place) while that listing is open (a closed one may be an old posting with the same title). Once a
-    duplicate, always: a stale copy never comes back when the first one closes. Returns (listings, duplicates)."""
+    and job number in the link (another host or board), except a link that several titles on one list share (a careers
+    page, not a job) or a link or number whose titles there name different jobs (not alike: one list's job reworded
+    still counts); or the same company and title in the same place (same_place) while that listing is open (a closed
+    one may be an old posting with the same title). On a REPEATS list, also its own row with the same company, title and
+    places while that one is open: one more opening of a job it lists. Once a duplicate, always: a stale copy never comes
+    back when the first one closes. Returns (listings, duplicates)."""
     out = {i: dict(x) for i, x in listings.items()}
     order = {k: n for n, (k, _, _) in enumerate(LISTS)}
     company = lambda x: " ".join(company_words(x["company"])[:1])  # noqa: E731  (same_company checks the rest)
     keys = lambda x: [url_key(x["url"])] + ([(company(x), job_number(x["url"]))] if job_number(x["url"]) else [])  # noqa: E731
-    titles = {}
+    titles, numbered = {}, set()
     for x in out.values():
         for k in keys(x):
             titles.setdefault((x.get("list", "simplify"), k), set()).add(title_key(x["title"]))
-    shared = {k for (_, k), t in titles.items() if len(t) > 1}
+        if job_number(x["url"]):
+            numbered.add(url_key(x["url"]))
+    shared = {k for (_, k), t in titles.items() if len(t) > 1 and (
+        not (isinstance(k, tuple) or k in numbered) or any(not alike(a, b) for a in t for b in t))}
     by_key, by_title = {}, {}  # the first listings only: link or (company, number) -> ids; title -> ids
-    for x in sorted(out.values(), key=lambda x: (x.get("first_seen") or "", order.get(x.get("list", "simplify"), 99), x["id"])):
+    for x in sorted(out.values(), key=lambda x: (x.get("first_seen") or "", order.get(x.get("list", "simplify"), 99),
+                                                 x.get("posted") or "", x["id"])):  # (posted: a repeat's later)
         if x.get("dup_of") in out:
             continue
         mine, ks, t = x.get("list", "simplify"), [k for k in keys(x) if k not in shared], title_key(x["title"])
@@ -368,8 +484,9 @@ def mark_dupes(listings):
         hit = next((i for k in ks for i in by_key.get(k, []) if other(i)
                     and (isinstance(k, str) or same_company(out[i]["company"], x["company"]))), None)
         if hit is None:
-            hit = next((i for i in by_title.get(t, []) if other(i) and out[i].get("active")
-                        and same_company(out[i]["company"], x["company"]) and same_place(out[i], x)), None)
+            hit = next((i for i in by_title.get(t, []) if out[i].get("active") and same_company(out[i]["company"], x["company"])
+                        and (same_place(out[i], x) if other(i) else
+                             mine in REPEATS and sorted(out[i]["locations"]) == sorted(x["locations"]))), None)
         if hit:
             x["dup_of"] = hit
         else:
@@ -450,9 +567,7 @@ def download(url, src, log, name):
             raise
         log(f"{name}: unchanged")
         return None
-    data = json.loads(body)
-    if not isinstance(data, list):
-        raise ValueError(f"not a list of listings ({type(data).__name__})")
+    data = as_listings(json.loads(body))
     src.update(etag=etag, url=url, changed=datetime.now().isoformat(timespec="minutes"))
     return data
 
@@ -496,8 +611,11 @@ def refresh(log=print):
     first = lambda ids: [i for i in ids if not listings[i].get("dup_of")]  # noqa: E731
     for key in new:
         mine = [x for x in listings.values() if x.get("list", "simplify") == key and x["active"]]
-        dups = sum(1 for x in mine if x.get("dup_of"))
-        log(f"{NAMES[key]}: {len(mine) - dups} open for {TERM}" + (f" (and {dups} another list had first)" if dups else "")
+        dups = [x for x in mine if x.get("dup_of")]
+        again = sum(1 for x in dups if list_of(x["dup_of"]) == key)  # (a REPEATS list's own)
+        why = ([f"{len(dups) - again} another list had first"] if len(dups) > again else []) + \
+            ([f"{again} more opening{'s' * (again > 1)} of a job it lists"] if again else [])
+        log(f"{NAMES[key]}: {len(mine) - len(dups)} open for {TERM}" + (f" (and {', '.join(why)})" if why else "")
             + f", {len(first(new[key]))} new, {len(first(closed[key]))} closed")
     return [i for v in new.values() for i in first(v)], [i for v in closed.values() for i in first(v)]
 
@@ -732,9 +850,25 @@ def cat_import():
 
 # ---------------------------------------------------------------- 5. the pool
 
-def entry_rules(listing, d, score, cat, today=None):
+CITIZENS = "citizenship is required"  # in a list's sponsorship words ("U.S. Citizenship is Required")
+
+
+def citizens_only(listings):
+    """Ids of the listings that a list says need US citizenship: in their own list, or in another list that has the same
+    job (a duplicate's word counts for the one shown: zshah101's reads it from the posting's text)."""
+    out = set()
+    for i, x in listings.items():
+        if CITIZENS in str(x.get("sponsorship") or "").lower():
+            for _ in range(len(LISTS)):  # (a duplicate of a duplicate: the one shown)
+                i = listings[i].get("dup_of") if listings[i].get("dup_of") in listings else i
+            out.add(i)
+    return out
+
+
+def entry_rules(listing, d, score, cat, today=None, citizens=False):
     """(keep, threshold, flags) like jobs.pool_entry_rules, with "who may apply" read by the scorer against your
-    standing during the internship (year_req): one year up = the higher bar, two or more / graduate only = dropped."""
+    standing during the internship (year_req): one year up = the higher bar, two or more / graduate only = dropped.
+    citizens: another list says the job needs US citizenship (citizens_only)."""
     keep, _ = rules(listing)
     if not keep:
         return False, None, []
@@ -755,7 +889,7 @@ def entry_rules(listing, d, score, cat, today=None):
     years = jobs.grad_years(jobs.score_text(d))
     if years:
         flags.append(f"mentions graduation {'/'.join(years)}")
-    if "citizenship is required" in listing.get("sponsorship", "").lower():
+    if citizens or CITIZENS in listing.get("sponsorship", "").lower():
         flags.append("US citizens only")
     age = age_days(listing, today)
     if age is not None and age >= STALE_DAYS:
@@ -789,13 +923,13 @@ def build_pool(today=None, details=None):
     details = load_details() if details is None else details
     cats, sets = load("categories.json", {}), load("category_sets.json", {})
     liked = {i for i, r in jobs.load("ratings.json", {}).items() if r.get("label") == 1}
-    pool = []
+    citizens, pool = citizens_only(listings), []
     for i, d in details.items():
         x = listings.get(i)
         if x is None or i not in scores:
             continue
         cat = category(cats, sets, i)
-        keep, threshold, flags = entry_rules(x, d, scores[i], cat, today)
+        keep, threshold, flags = entry_rules(x, d, scores[i], cat, today, citizens=i in citizens)
         if not keep:
             continue
         match = scores[i]["match"]
