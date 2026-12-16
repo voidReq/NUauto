@@ -150,29 +150,45 @@ zshah101's has no such part and stays as it is); off saves false.
   "USA, CA, Santa Clara", Workday's "US-IA-CEDAR RAPIDS-131 ~ ...", "Atlanta GA", "New York City"; one it can't read
   stays as written), so states, same_place and your home state work as for the others.
 - Job alert emails (alerts.py; 2026-12-16, my call: NUauto's read-only Gmail login may read them; Handshake's reach that
-  Gmail by a forward from my school address, which I set up): LinkedIn's saved-search alerts (jobalerts-noreply@
-  linkedin.com) and Handshake's (from joinhandshake.com, or a forward of one: "FW:" / "Fwd:" with Handshake's links;
-  Outlook's Safe Links unwrapped). Each internship update reads the new ones (Gmail's search alerts.QUERY, the last 14
-  days, each message once; Handshake's other mail, an application or a message, never) and keeps each job's title,
-  company, place and link, nothing else (data/intern/alerts.json). Read from LinkedIn's plain text ("View job:" lines),
-  else the HTML's job cards (a job's link, then its lines up to the next link), else the plain text's. Kept: internships
-  for the term ("intern" / "internship" / "summer" in the title, no other season or year; a co-op without "intern" is
-  not one). No season named: kept, and the pool flags it from the posting's text ("the posting says Fall 2026: check the
-  term", "the season isn't stated: check it's Summer 2027"; intern.season_flag). Each one is then looked up on the
-  company's own job site (alerts.find; 40 per run, newest first; one not found is tried once a day for 7 days): its job
-  boards in zshah101's registry (its repo's data/companies.json, ~5,700 companies, downloaded at most once a day when it
+  Gmail by a forward from my school address, which I set up): LinkedIn's saved-search alerts (jobalerts-noreply@ or
+  jobs-listings@linkedin.com) and Handshake's (from joinhandshake.com, or a forward of one: "FW:" / "Fwd:" with
+  Handshake's links; Outlook's Safe Links unwrapped). Each internship update reads the new ones (Gmail's search
+  alerts.QUERY, the last 14 days, each message once; Handshake's other mail, an application or a message, never) and
+  keeps each job's title, company, place and link, nothing else (data/intern/alerts.json). LinkedIn: its plain text,
+  each job's title, company and place the last lines before "View job: <link>" (the email's own lines, badges such as
+  "Apply with resume & profile" left out; alerts.tail_fields; checked on public copies of real 2025-26 alerts: every
+  job read), else the HTML's job cards (a job's link, then its lines up to the next link), else the plain text's; a
+  job's link /jobs/view/<id> or ?currentJobId=<id>. Handshake (its 2026 alerts, from a public parser checked on a real
+  one): one link per job, its click-tracking address (no job number: the job's number is made of employer, title and
+  place, the link kept as the email gives it, never opened), holding the employer, the title and "pay • kind of job •
+  place" (classes job-list-employer / -title / -meta; a forward without them: the link's pieces of text in that order);
+  older direct links (/jobs/<id>) too. Kept: internships for the term ("intern" / "internship" / "summer" in the title,
+  or Handshake's kind of job "Internship"; no other season or year; a co-op without "intern" is not one). No season named: kept, and the pool flags it from the posting's text ("the posting says Fall 2026: check the
+  term", "the season isn't stated: check it's Summer 2027"; intern.season_flag). Each one is then looked up (alerts.find;
+  40 per run, newest first; one not found is tried once a day for 7 days): first the internship lists' open jobs (the
+  same company: it may be there already, with its company-site link), then the company's own job site: its job boards
+  in zshah101's registry (its repo's data/companies.json, ~5,700 companies, downloaded at most once a day when it
   changed: data/intern/companies.json; the same name first, up to 3), else a Greenhouse / Lever / Ashby board named after
   the company; the board's public job list (Workday and Workable: a JSON search by POST; SmartRecruiters and Oracle:
-  searched; the rest whole), then the posting with the same title (season and year aside), else one a word longer or
-  shorter when it is the only such title there, in a place that could be the alert's (a wrong posting would be scored
-  as the alert's job; a missing one only shows as its link). Found: the listing's link is the company's posting, read
+  searched, for the title's job words: Oracle's "intern" finds every job; Workday, Workable and SmartRecruiters want
+  every word, so 3 words then 2 when the title's find nothing; Workday's up to 3 pages of 20), then the matching
+  posting (alerts.level: the same title, season and year aside; else the same job words in any order, without degree,
+  program, place or company words: "2027 Example Summer Internship Program - Engineering (Developer)" = "Engineering
+  Developer Intern"; else one's job words all in the other's with up to 3 more, when only one such title is there; an
+  internship only ever a posting that says intern, summer, co-op or student, unless the titles are the same: never "Sr
+  AI Engineer, Platform"), in a place that could be the alert's (alerts.near: a shared state, else the same city: a
+  site may write "San Francisco" alone; remote or US-wide fits any); of several, the one for the term, in the alert's
+  city, the newest. A wrong posting would be scored as the alert's job; a
+  missing one only shows as its link. Tried (2026-12-16) on 250 of the lists' open jobs with their links hidden: see
+  docs/STATUS.md. Found: the listing's link is the company's posting, read
   and scored like a list's job. Not found: the alert's own link, which NUauto never opens (postings.never_read:
   LinkedIn, lnkd.in, Handshake; in plain requests, redirects and the hidden browser), so Review shows it unread at once
   ("only in your LinkedIn alerts (not found on the company's own site): open it to judge"). A job is open while an
-  alert listed it in the last 30 days. In the dedupe order after the lists. Off: Settings > Jobs > Summer internships >
+  alert listed it in the last 30 days. In the dedupe order after the lists; one NUauto can't read (alert_only) comes
+  after every other job, so a list's copy of it, readable, is the one shown even if it came later. Off: Settings > Jobs > Summer internships >
   Job alert emails (local_config "internships" "alerts" false); without a Gmail login it does nothing (jobs kept still
   count). `nuauto intern alerts [days]` shows what the emails list, read now (nothing saved). Not seen for real yet: no
-  alert email had arrived when it was built; LinkedIn's layout is from public examples, Handshake's is unchecked.
+  alert email had arrived in my Gmail when it was built; both layouts are from public copies and parsers.
 - Short links (2026-10-26, my request): vanshb03's list gives go.vansh.nyc/<code> links, not the posting's. Each update
   asks where each new one leads (intern.real_links: its redirect only, the posting is not opened; 0.2 s apart; public
   addresses only; 5 failures in a row and the rest wait for the next run) and the listing keeps the posting's own link

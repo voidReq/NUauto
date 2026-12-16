@@ -25,38 +25,44 @@ from nuauto import config
 from nuauto import intern
 from nuauto import mail
 
-LINKEDIN_FROM = "jobalerts-noreply@linkedin.com"  # LinkedIn's saved-search alerts (not its other mail)
+# LinkedIn's saved-search alerts come from either (not its other mail: notifications, messages, applications)
+LINKEDIN_FROM = ("jobalerts-noreply@linkedin.com", "jobs-listings@linkedin.com")
 HANDSHAKE_SITE = "joinhandshake.com"
 # Gmail search: the alert senders, or a forward of one (kind() checks each message again)
-QUERY = (f'(from:{LINKEDIN_FROM} OR from:{HANDSHAKE_SITE} OR '
-         f'(subject:(fw OR fwd) (handshake OR "{LINKEDIN_FROM}")))')
+QUERY = ("(" + " OR ".join(f"from:{a}" for a in LINKEDIN_FROM) + f" OR from:{HANDSHAKE_SITE} OR "
+         "(subject:(fw OR fwd) (handshake OR " + " OR ".join(f'"{a}"' for a in LINKEDIN_FROM) + ")))")
 DAYS = 14          # how far back the mail is read (each message once)
 KEEP_DAYS = 90     # message ids remembered this long (read ones are never read again)
 ALERT_DAYS = 30    # a job counts as open while an alert listed it this recently (an alert never says it closed)
 FIND_PER_RUN = 40  # jobs looked up on the companies' job sites per run
 FIND_TRIES = 7     # runs (one a day) a job not found is looked up again: the company may post it on its site later
 BOARDS_PER_JOB = 3
+WORKDAY_PAGES = 3  # Workday gives 20 jobs a page: up to this many pages of one search
 REGISTRY = "https://raw.githubusercontent.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships/main/data/companies.json"
 
 JOB_LINKS = {  # a job's own link in each source's mail: group 1 = its id there
-    "linkedin": re.compile(r"https?://(?:[a-z]+\.)?linkedin\.com/(?:comm/)?jobs/view/(?:[^/?#\s]*?-)?(\d{6,})", re.I),
-    "handshake": re.compile(r"https?://(?:[a-z0-9-]+\.)?joinhandshake\.com/(?:stu/)?(?:jobs|job-search|postings)/(\d{4,})",
-                            re.I),
+    "linkedin": re.compile(r"https?://(?:[a-z]+\.)?linkedin\.com/(?:comm/)?jobs/(?:view/(?:[^/?#\s]*?-)?|"
+                           r"[^\s\"'<>]*?[?&](?:currentJobId|jobId)=)(\d{6,})", re.I),  # (/jobs/search?currentJobId=)
+    "handshake": re.compile(r"https?://(?:[a-z0-9-]+\.)*joinhandshake\.com/(?:stu/|e/\d+/)?(?:jobs|job-search|postings)/"
+                            r"(\d{4,})", re.I),
 }
 LINK_OF = {"linkedin": "https://www.linkedin.com/jobs/view/{}/", "handshake": "https://app.joinhandshake.com/jobs/{}"}
 COMPANY_PAGE = re.compile(r"(linkedin\.com/(comm/)?company/|joinhandshake\.com/(stu/)?(employers|companies)/)", re.I)
 FORWARD = re.compile(r"^\s*(fw|fwd)\s*:", re.I)
-NOT_ALERT = re.compile(r"\b(confirm|verif|password|applied|application|interview|messaged?|event|welcome|offer|invit)",
+NOT_ALERT = re.compile(r"\b(confirm|verif|password|applied|application|interview|messaged?|welcome|offer|invit)",
                        re.I)  # Handshake's other mail (an application sent, a message): never read as an alert
 VIEW = re.compile(r"^\s*view job:\s*(\S+)", re.I)  # LinkedIn's plain text: the job's lines, then "View job: <link>"
 SEPARATOR = re.compile(r"^\s*[-=_*]{8,}\s*$")
 SPLIT = re.compile(r"\s+[·•|]\s+")  # "Acme · Boston, MA (Hybrid)"
-HEADER = re.compile(r"^(your job alert\b|\d+\+? new jobs?\b|new jobs? (in .* )?match|jobs? match your|jobs? (for|picked) |"
-                    r"see all jobs|unsubscribe|\[image)", re.I)
+HEADER = re.compile(r"^(your job alert\b|(a |an |\d+\+? )?new jobs? (in .* )?match|\d+\+? new jobs?\b|jobs? match(es)? your|"
+                    r"jobs? (for|picked) |jobs you may be interested in|top job picks|jobs similar to|"
+                    r"manage (your )?(job )?alerts|see all jobs|unsubscribe|\[image)", re.I)
 EXTRA = re.compile(r"^(actively recruiting|actively hiring|this company is actively hiring|easy apply|promoted|"
                    r"be an early applicant|apply with .*|apply now|apply|view job|save|new|viewed|featured|recommended|"
-                   r"\d+\+? (school )?alumn\w*( work here)?|\d+\+? connections?( work here)?|\d+\+? applicants?|"
-                   r"posted .*|apply by .*|.*\$\s?\d.*|paid|unpaid|top applicant|in your network)$", re.I)
+                   r"\d+\+? (school )?alum(n\w*)?( works? here)?|\d+\+? connections?( work here)?|\d+\+? applicants?|"
+                   r"posted .*|apply by .*|.*\$\s?\d.*|paid|unpaid|top applicant|in your network|"
+                   r"responses managed off linkedin|fast[- ]growing( company)?|.*\bbenefits?|"
+                   r"(be among the first|over) \d+ applicants)$", re.I)
 JOB_TYPE = re.compile(r"^(internship|intern|full[- ]time|part[- ]time|on[- ]?site|remote|hybrid|co-?op|job|"
                       r"seasonal|temporary|contract)$", re.I)
 STATE = re.compile(r",\s*([A-Z]{2})\b")
@@ -73,6 +79,8 @@ METROS = {  # LinkedIn's area names as a city the lists' places can be compared 
     "raleigh-durham-chapel hill area": "Raleigh, NC", "salt lake city metropolitan area": "Salt Lake City, UT",
     "san diego metropolitan area": "San Diego, CA", "greater phoenix area": "Phoenix, AZ",
 }
+HS_PARTS = {"job-list-employer": "company", "job-list-title": "title", "job-list-meta": "meta"}
+HS_TRACKED = re.compile(r"^https?://(?:[a-z0-9-]+\.)*joinhandshake\.com/(?:c|ls|e)/", re.I)  # its click-tracking links
 INTERN = re.compile(r"\bintern(ship)?s?\b|\bsummer\b", re.I)
 OTHER_SEASON = re.compile(r"\b(spring|fall|autumn|winter)\b", re.I)
 CO_OP = re.compile(r"\bco-?op\b", re.I)
@@ -91,7 +99,7 @@ def kind(msg):
     sender, subject = address(msg.get("from")), msg.get("subject") or ""
     body = f"{msg.get('plain') or ''}\n{msg.get('html') or ''}".lower()
     forward = bool(FORWARD.search(subject))
-    if sender == LINKEDIN_FROM or (forward and LINKEDIN_FROM in body):
+    if sender in LINKEDIN_FROM or (forward and any(a in body for a in LINKEDIN_FROM)):
         return "linkedin"
     if (sender.endswith("@" + HANDSHAKE_SITE) or sender.endswith("." + HANDSHAKE_SITE)
             or (forward and HANDSHAKE_SITE in body)) and not NOT_ALERT.search(subject):
@@ -150,6 +158,84 @@ class _Lines(HTMLParser):
         self.text, self.hrefs = [], []
 
 
+class _HandshakeCards(HTMLParser):
+    """Handshake's job cards (its saved-search alerts, 2026): each job is one link (its click-tracking address, no job
+    number in it) holding the employer, the title and a line of pay, kind of job and place ("$28/hr • Internship •
+    Hartford, CT (Onsite)"), as spans of class job-list-employer / -title / -meta. In a forward that dropped the
+    classes: the link's own pieces of text, in that order, the last with its dots."""
+    VOID = {"br", "img", "hr", "meta", "input", "wbr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.href, self.parts, self.pieces, self.stack, self.buf = [], None, {}, [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "a":
+            self.href, self.parts, self.pieces, self.stack, self.buf = a.get("href") or "", {}, [], [], []
+        elif self.href is not None:
+            self.piece()
+            if tag not in self.VOID:
+                self.stack.append((tag, next((HS_PARTS[c] for c in (a.get("class") or "").split() if c in HS_PARTS), None)))
+
+    def handle_endtag(self, tag):
+        if self.href is None:
+            return
+        self.piece()
+        if tag == "a":
+            self.card()
+            self.href = None
+            return
+        for k in range(len(self.stack) - 1, -1, -1):
+            if self.stack[k][0] == tag:
+                del self.stack[k:]
+                break
+
+    def handle_data(self, data):
+        t = " ".join(data.split())
+        if self.href is None or not t:
+            return
+        self.buf.append(t)
+        part = next((c for _, c in reversed(self.stack) if c), None)
+        if part:
+            self.parts[part] = f"{self.parts.get(part, '')} {t}".strip()
+
+    def piece(self):
+        if self.buf:
+            self.pieces.append(" ".join(self.buf))
+        self.buf = []
+
+    def card(self):
+        href, p = unwrap(self.href), self.parts
+        if not p.get("title") and len(self.pieces) >= 3 and re.search(r"[•·]", self.pieces[-1]) \
+                and (JOB_LINKS["handshake"].search(href) or HS_TRACKED.search(href)):
+            p = {"company": self.pieces[0], "title": self.pieces[1], "meta": self.pieces[-1]}
+        if p.get("title") and p.get("company"):
+            self.out.append((href, p["company"], p["title"], p.get("meta", "")))
+
+
+def handshake_cards(rich):
+    """The jobs of Handshake's job cards (_HandshakeCards) as jobs_in gives them: the job number when its link has one,
+    else a number made of the employer, title and place (the same job in two emails: the same); the link as the email
+    gives it (Handshake's, never opened by NUauto); "internship" when its line says so (Handshake's kind of job)."""
+    p = _HandshakeCards()
+    p.feed(rich or "")
+    p.close()
+    out, seen = [], set()
+    for href, company, title, meta in p.out:
+        parts = [x.strip() for x in re.split(r"\s*[•·]\s*", meta) if x.strip()]
+        place = next((x for x in reversed(parts) if looks_place(x) or re.search(r"\((on-?site|remote|hybrid)\)", x, re.I)), "")
+        m = JOB_LINKS["handshake"].search(href)
+        jid = m.group(1) if m else "c" + hashlib.sha1(f"{company}|{title}|{place}".lower().encode()).hexdigest()[:12]
+        if jid in seen:
+            continue
+        seen.add(jid)
+        out.append({"id": jid, "title": title, "company": company, "place": place,
+                    "link": LINK_OF["handshake"].format(jid) if m else href,
+                    **({"internship": True} if any(re.search(r"\binternship\b", x, re.I) for x in parts) else {})})
+    return out
+
+
 def html_lines(rich):
     p = _Lines()
     p.feed(rich or "")
@@ -192,7 +278,8 @@ def cards(lines, job_re):
 
 
 def view_cards(plain, job_re):
-    """LinkedIn's plain text: each job's lines, then "View job: <link>" (a line of dashes between jobs)."""
+    """LinkedIn's plain text: each job's lines, then "View job: <link>" (a line of dashes between jobs). Lines with a
+    link of their own ("Manage alerts: <link>") are never a job's."""
     out, block = [], []
     for line in (plain or "").splitlines():
         m = VIEW.match(line)
@@ -204,7 +291,7 @@ def view_cards(plain, job_re):
             block = []
         elif SEPARATOR.match(line):
             block = []
-        elif line.strip():
+        elif line.strip() and not mail.URL.search(line):
             block.append(" ".join(line.split()))
     return out
 
@@ -229,15 +316,38 @@ def fields(lines):
     return title, company, place
 
 
+def tail_fields(lines):
+    """(title, company, place) from a "View job:" block: the job's three lines come last (LinkedIn's plain text: title,
+    company, place, then badges such as "Apply with resume & profile"), after the email's own lines for the first job
+    ("Your job alert for ...", "3 new jobs match your preferences."). The place is the last line from the third on that
+    looks like one (a badge the patterns don't know may follow it), else the last line. None without two lines."""
+    rest = [ln for ln in lines if not (HEADER.search(ln) or EXTRA.match(ln) or JOB_TYPE.match(ln) or ln.endswith(":"))]
+    i = next((k for k in range(len(rest) - 1, 1, -1) if looks_place(rest[k])), None)
+    if i is None and len(rest) >= 3:
+        i = len(rest) - 1
+    title, company, place = (rest[i - 2], rest[i - 1], rest[i]) if i is not None else \
+        (rest[-2], rest[-1], "") if len(rest) == 2 else (None, None, None)
+    if title and not place and SPLIT.search(company):  # "Acme · Boston, MA" on one line
+        company, place = [p.strip() for p in SPLIT.split(company, maxsplit=1)]
+    return (title, company, place) if title else None
+
+
 def jobs_in(msg, source):
-    """The jobs one alert email lists: [{"id", "title", "company", "place", "link"}] (link: the job on that site, no
-    tracking). LinkedIn's plain text first ("View job:" lines), else the HTML's job cards, else the plain text's."""
+    """The jobs one alert email lists: [{"id", "title", "company", "place", "link"}, "internship" when Handshake says
+    so] (link: the job on that site, without tracking where it has a job number). Handshake's job cards first
+    (handshake_cards), LinkedIn's plain text first ("View job:" lines, tail_fields); else the HTML's job cards (a job's
+    link, then its lines), else the plain text's."""
     job_re = JOB_LINKS[source]
-    found = (view_cards(msg.get("plain"), job_re) if source == "linkedin" else []) \
-        or cards(html_lines(msg.get("html")), job_re) or cards(plain_lines(msg.get("plain")), job_re)
+    if source == "handshake":
+        cards_ = handshake_cards(msg.get("html"))
+        if cards_:
+            return cards_
+    found, read = (view_cards(msg.get("plain"), job_re) if source == "linkedin" else []), tail_fields
+    if not found:
+        found, read = cards(html_lines(msg.get("html")), job_re) or cards(plain_lines(msg.get("plain")), job_re), fields
     out = []
     for jid, _, lines in found:
-        f = fields(lines)
+        f = read(lines)
         if f and f[0] and f[1]:
             out.append({"id": jid, "title": f[0], "company": f[1], "place": f[2], "link": LINK_OF[source].format(jid)})
     return out
@@ -255,9 +365,10 @@ def season(title):
     return "stated" if word in t or year in years else ""
 
 
-def what(title):
-    """"intern" for an internship NUauto keeps, else why not ("not an internship", "another season")."""
-    if not INTERN.search(title) or (CO_OP.search(title) and not re.search(r"\bintern", title, re.I)):
+def what(title, internship=False):
+    """"intern" for an internship NUauto keeps, else why not ("not an internship", "another season"). `internship`:
+    the email says it is one (Handshake's kind of job), whatever its title."""
+    if not (INTERN.search(title) or internship) or (CO_OP.search(title) and not re.search(r"\bintern", title, re.I)):
         return "not an internship"
     return "another season" if season(title) == "other" else "intern"
 
@@ -270,16 +381,95 @@ def place_of(text):
 
 # ---------------------------------------------------------------- the companies' job sites (pure parts tested)
 
-def search_words(title):
-    """A title without season, year or punctuation: what a job site's search is asked."""
-    return " ".join(w for w in intern.words(title) if w not in ("summer", "fall", "autumn", "winter", "spring")
-                    and not re.fullmatch(r"20\d\d", w))
+NOISE = frozenset("""summer fall autumn winter spring intern interns internship internships program programme programs
+the of for and a an to in at on with by or bs ba ms ma mba phd undergraduate undergrad graduate grad masters bachelors
+bachelor doctoral student students campus early career careers month months co op coop remote hybrid onsite us usa
+only""".split())  # words that don't say which job a title is ("Summer 2027 Internship Program - BS/MS")
+SEARCHED = ("workday", "smartrecruiters", "workable")  # job sites whose job list NUauto searches by words
+INTERN_WORD = re.compile(r"\b(internships?|interns?)\b", re.I)
+REMOTE = re.compile(r"\b(united states|usa|us|remote|virtual|anywhere|nationwide)\b", re.I)
+MULTI = re.compile(r"\b\d+ locations\b|multiple locations", re.I)
+STUDENT_JOB = re.compile(r"\bintern(ship)?s?\b|\bsummer\b|\bco-?op\b|\bstudents?\b|\bapprentice", re.I)
+
+
+def core(title, drop=()):
+    """A title's words that name the job: no season, year, number, degree or program word, no "intern", nor a word of
+    `drop`; "engineering" = "engineer" (intern.TITLE_WORDS)."""
+    out = set()
+    for w in intern.words(title):
+        m = intern.TITLE_WORDS.get(w, w)
+        if not w.isdigit() and w not in drop and m not in drop and m not in NOISE:
+            out.add(m)
+    return out
+
+
+def level(a, b, drop=()):
+    """How alike two titles are: 3 the same (intern.title_key), 2 the same words that name the job (core: any order,
+    with or without season, degree or program words), 1 one's job words all in the other's, which has at most three
+    more (one more if it has one word: "Security" / "Security Analyst"). 0: not the same job. A word of `drop` (the company's name, the places) is left out
+    unless both titles have it ("2027 Example Summer Internship Program - Engineering (Developer) - Tampa, FL" =
+    "Engineering Developer Intern")."""
+    if intern.title_key(a) == intern.title_key(b):
+        return 3
+    wa, wb = set(intern.words(a)), set(intern.words(b))
+    ca, cb = core(a, set(drop) - wb), core(b, set(drop) - wa)
+    if not ca or not cb:
+        return 0
+    if ca == cb:
+        return 2
+    small, big = sorted((ca, cb), key=len)
+    return 1 if small <= big and len(big - small) <= (3 if len(small) >= 2 else 1) else 0
+
+
+def search_words(title, drop=()):
+    """What a job site's search is asked: the words of the title that name the job (core, in their order, at most six)
+    and its own "intern" word (Workday's search is literal: "intern" doesn't find "internship")."""
+    out = []
+    for w in intern.words(title):
+        if not (w.isdigit() or w in drop or w in out or intern.TITLE_WORDS.get(w, w) in NOISE):
+            out.append(w)
+    iw = INTERN_WORD.search(title)
+    return " ".join(out[:6] + ([iw.group(1).lower()] if iw else []))
+
+
+def _states(places):
+    """US state codes of places ("US-MA"), state names too ("California, United States")."""
+    from nuauto import insights
+    names = {v.lower(): k for k, v in insights.STATES.items()}
+    out = set(intern.states_of(places))
+    for p in places:
+        out |= {f"US-{names[x.strip().lower()]}" for x in re.split(r"[,;]", p) if x.strip().lower() in names}
+    return out
+
+
+def _city(p):
+    return re.split(r",|\s[-–(]", str(p))[0].strip().lower()
+
+
+def near(a, b):
+    """Could places a and b (place_of) be one job's: either unknown, or for all of the US or remote; else a shared
+    state; else (a job site may name the city alone: "San Francisco") the same city."""
+    if not a or not b or any(REMOTE.search(p) and not intern.STATE_RE.search(p) for p in a + b):
+        return True
+    sa, sb = _states(a), _states(b)
+    if sa and sb:
+        return bool(sa & sb)
+    ca, cb = {_city(p) for p in a} - {""}, {_city(p) for p in b} - {""}
+    return any(x == y or (min(len(x), len(y)) >= 4 and (x in y or y in x)) for x in ca for y in cb)
+
+
+def names_of(name):
+    """A registry name and the short name it gives in brackets: "Example National Laboratory (ENL)"."""
+    name = str(name or "")
+    return [name] + re.findall(r"\(([^()]{2,40})\)", name)
 
 
 def boards_for(company, reg):
-    """The company's job boards in the registry, the same name first (intern.same_company: "Acme" = "Acme, Inc.")."""
+    """The company's job boards in the registry, the same name first (intern.same_company: "Acme" = "Acme, Inc.";
+    or the short name in brackets: names_of)."""
     want = intern.company_words(company)
-    hits = [e for e in reg if isinstance(e, dict) and e.get("ats") and e.get("slug") and intern.same_company(e.get("name"), company)]
+    hits = [e for e in reg if isinstance(e, dict) and e.get("ats") and e.get("slug")
+            and any(intern.same_company(n, company) for n in names_of(e.get("name")))]
     return sorted(hits, key=lambda e: (intern.company_words(e["name"]) != want, len(e["name"])))
 
 
@@ -291,9 +481,10 @@ def guesses(company):
         if len(slug) >= 4 else []
 
 
-def board_request(e, search):
+def board_request(e, search, offset=0):
     """(method, URL, JSON body or None) of a company's job list on its job site, searched for `search` where the site
-    searches (Workday, SmartRecruiters, Workable, Oracle: their lists are long); None for a site not read here."""
+    searches (Workday, SmartRecruiters, Workable, Oracle: their lists are long; Workday's from `offset`); None for a
+    site not read here."""
     a, slug = e.get("ats"), quote(str(e.get("slug") or ""), safe="")
     if a == "greenhouse":
         return "GET", f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", None
@@ -312,12 +503,12 @@ def board_request(e, search):
     if a == "workday" and e.get("site") and (e.get("host") or e.get("wd")):
         host = e.get("host") or f"{slug}.{e['wd']}.myworkdayjobs.com"
         return "POST", f"https://{host}/wday/cxs/{slug}/{quote(e['site'], safe='')}/jobs", {
-            "appliedFacets": {}, "limit": 20, "offset": 0, "searchText": search}
-    if a == "oracle" and e.get("host"):
+            "appliedFacets": {}, "limit": 20, "offset": offset, "searchText": search}
+    if a == "oracle" and e.get("host"):  # (its "intern" finds every job: the title's words, the closest first)
         site = e.get("site") or "CX_1"
         return "GET", f"https://{e['host']}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?" + urlencode({
-            "onlyData": "true", "expand": "requisitionList.secondaryLocations", "limit": "50",
-            "finder": f"findReqs;siteNumber={site},keyword=intern,sortBy=POSTING_DATES_DESC"}), None
+            "onlyData": "true", "expand": "requisitionList.secondaryLocations",
+            "finder": f"findReqs;siteNumber={site},limit=50,keyword={search},sortBy=RELEVANCY"}), None
     return None
 
 
@@ -373,53 +564,82 @@ def board_jobs(e, data):
             for t, u, loc, p in rows if t and isinstance(u, str) and u.startswith("https://")]
 
 
-def best_match(found, title, place):
-    """The posting on a company's list that is the alert's job: the same title (season and year aside), else one a word
-    longer or shorter with all the other's words (intern.alike; two words or more) when only one such title is there;
-    in a place that could be the alert's (intern.same_place), the same state first. None when nothing (or more than one
-    job) fits: a wrong posting would be scored as the alert's job, a missing one only shows as the alert's link."""
-    want, wl = intern.title_key(title), place_of(place)
-    if not want:
-        return None
+def best_match(found, title, place, company="", internship=False):
+    """The posting among `found` that is the alert's job: the most alike title (level), in a place that could be the
+    alert's (near); of several such postings, one for TERM (not another season), in the alert's city (a company may
+    post a job once per city), the newest (an alert lists new jobs), in the alert's state. A
+    title only a little alike (level 1) counts only if one such title is there: "Security Intern" with an analyst and
+    an engineer intern there is neither. None when nothing fits: a wrong posting would be scored as the alert's job,
+    a missing one only shows as the alert's link. An internship (its title, or `internship`: Handshake's kind of job)
+    matches a posting whose title says it is a student's job (STUDENT_JOB) unless the titles are the same: "AI Engineer
+    Platform Intern" is never "Sr AI Engineer, Platform"."""
+    want, student = place_of(place), internship or bool(INTERN.search(title))
+    drop = set(intern.words(place)) | set(intern.company_words(company))
     hits = []
     for j in found:
-        k = intern.title_key(j["title"])
-        if not k:
-            continue
-        n, m = len(k.split()), len(want.split())
-        q = 2 if k == want else 1 if intern.alike(k, want) and min(n, m) >= 2 and abs(n - m) <= 1 else 0
-        loc = "" if re.search(r"\b\d+ locations\b|multiple locations", j["location"], re.I) else j["location"]
-        jp = place_of(loc)
-        if not q or (wl and jp and not intern.same_place({"locations": wl}, {"locations": jp})):
-            continue
-        hits.append((q, bool(set(intern.states_of(wl)) & set(intern.states_of(jp))), k, j))
+        jp = [] if MULTI.search(j["location"]) else place_of(j["location"])
+        q = level(title, j["title"], drop | set(intern.words(j["location"])))
+        if q and near(want, jp) and (q == 3 or not student or STUDENT_JOB.search(j["title"])):
+            hits.append((q, j))
     if not hits:
         return None
-    top = max(h[0] for h in hits)
-    hits = [h for h in hits if h[0] == top]
-    if top == 1 and len({h[2] for h in hits}) > 1:  # "Security Intern": an analyst and an engineer intern there
+    top = max(q for q, _ in hits)
+    best = [j for q, j in hits if q == top]
+    if top == 1 and len({intern.title_key(j["title"]) for j in best}) > 1:
         return None
-    return max(hits, key=lambda h: h[1])[3]
+    states, cities = _states(want), {_city(p) for p in want} - {""}
+    return max(best, key=lambda j: (season(j["title"]) != "other", bool(cities & {_city(p) for p in place_of(j["location"])}),
+                                     j.get("posted") or "", bool(states & _states(place_of(j["location"])))))
 
 
-def find(job, reg, client, cache):
-    """The alert's job on the company's own job site: {"url", "how", "posted"} or None. Up to BOARDS_PER_JOB of its
-    boards (the registry's, else guesses); each board's list is asked once per run (cache)."""
+def by_company(listings):
+    """The internship lists' open jobs (not the alerts' own), by the first word of the company's name: find's first
+    place to look (the job may already be on a list, with its link on the company's site)."""
+    out = {}
+    for x in (listings or {}).values():
+        if x.get("active") is True and not x.get("dup_of") and not x.get("via") and x.get("list", "simplify") in intern.NAMES \
+                and intern.company_words(x["company"]):
+            out.setdefault(intern.company_words(x["company"])[0], []).append(x)
+    return out
+
+
+def find(job, reg, client, cache, lists=None):
+    """The alert's job where NUauto can read it: an internship list's open job (lists: by_company), else the company's
+    own job site, up to BOARDS_PER_JOB of its boards (the registry's, else guesses; each board's list asked once per
+    run: cache). {"url", "how" (the list or the job site), "posted"} or None."""
+    words = intern.company_words(job["company"])
+    mine = [x for x in (lists or {}).get(words[0] if words else "", []) if intern.same_company(x["company"], job["company"])]
+    hit = best_match([{"title": x["title"], "url": x["url"], "location": "; ".join(x.get("locations") or []),
+                       "posted": x.get("posted"), "list": x.get("list", "simplify")} for x in mine],
+                     job["title"], job["place"], job["company"], job.get("internship"))
+    if hit:
+        return {"url": hit["url"], "how": hit["list"], "posted": hit["posted"]}
     boards = boards_for(job["company"], reg)[:BOARDS_PER_JOB] or guesses(job["company"])
-    search = search_words(job["title"])
+    search = search_words(job["title"], set(intern.words(job["place"])) | set(words))
     for e in boards:
-        req = board_request(e, search)
-        if not req:
-            continue
-        k = json.dumps(req, sort_keys=True)
-        if k not in cache:
-            try:
-                cache[k] = board_jobs(e, client.json(req[1]) if req[0] == "GET" else client.post_json(req[1], req[2]))
-            except Exception:  # no such board (a guess), the site refused, the network: the next board
-                cache[k] = []
-        hit = best_match(cache[k], job["title"], job["place"])
-        if hit:
-            return {"url": hit["url"], "how": e["ats"], "posted": hit["posted"]}
+        # a site that searches wants every word in the title (Workday's even next to each other): fewer words when
+        # the title's found nothing; Workday's results a page of 20 at a time
+        tries = [search] + ([" ".join(search.split()[:n]) for n in (3, 2)] if e["ats"] in SEARCHED else [])
+        for q in dict.fromkeys(tries):
+            got = []
+            for page in range(WORKDAY_PAGES if e["ats"] == "workday" else 1):
+                req = board_request(e, q, page * 20)
+                if not req:
+                    break
+                k = json.dumps(req, sort_keys=True)
+                if k not in cache:
+                    try:
+                        cache[k] = board_jobs(e, client.json(req[1]) if req[0] == "GET" else client.post_json(req[1], req[2]))
+                    except Exception:  # no such board (a guess), the site refused, the network: the next board
+                        cache[k] = []
+                got += cache[k]
+                hit = best_match(cache[k], job["title"], job["place"], job["company"], job.get("internship"))
+                if hit:
+                    return {"url": hit["url"], "how": e["ats"], "posted": hit["posted"]}
+                if len(cache[k]) < 20:
+                    break
+            if got:  # jobs with all those words, none the alert's: fewer words won't find it
+                break
     return None
 
 
@@ -440,9 +660,11 @@ def add(jobs, source, found, day):
         key = f"{source}:{j['id']}"
         old = jobs.get(key)
         if old is None:
-            jobs[key] = {**j, "source": source, "first": day, "last": day, "what": what(j["title"])}
+            jobs[key] = {**j, "source": source, "first": day, "last": day, "what": what(j["title"], j.get("internship"))}
             new.append(key)
         else:
+            if day >= old["last"]:
+                old["link"] = j["link"]  # the newest email's (Handshake's tracked links may not last)
             old["last"] = max(old["last"], day)
             old["first"] = min(old["first"], day)
     return new
@@ -519,8 +741,8 @@ def registry(st, log):
 
 
 def find_all(st, log, today, client=None):
-    """Look this run's share of the jobs not found yet up on the companies' job sites (newest alert first). Returns
-    how many were found."""
+    """Look this run's share of the jobs not found yet up on the internship lists, else the companies' job sites
+    (newest alert first). Returns how many were found."""
     from nuauto import postings
     jobs = st.setdefault("jobs", {})
     todo = [j for j in jobs.values() if j["what"] == "intern" and not j.get("url") and is_open(j, today)
@@ -529,13 +751,14 @@ def find_all(st, log, today, client=None):
     if not todo:
         return 0
     reg, client, cache, found = registry(st, log), client or postings.Client(), {}, 0
+    lists = by_company(intern.load("listings.json", {}))
     for j in todo:
-        hit = find(j, reg, client, cache)
+        hit = find(j, reg, client, cache, lists)
         j["tries"], j["tried"] = j.get("tries", 0) + 1, today.isoformat()
         if hit:
             j.update(url=hit["url"], how=hit["how"], **({"posted": hit["posted"]} if hit.get("posted") else {}))
             found += 1
-    log(f"job alerts: looked up {len(todo)} on the companies' job sites, found {found}")
+    log(f"job alerts: looked up {len(todo)} on the lists and the companies' job sites, found {found}")
     return found
 
 
@@ -606,12 +829,13 @@ def check(days=DAYS, out=print):
             + ("  (none read: its layout may be new)" if not found else ""))
         for j in found:
             k = kept.get(f"{src}:{j['id']}") or {}
-            state = what(j["title"])
-            state = (f"found on its {k['how']} site" if k.get("url") else "not found on its site yet" if k else "new") \
+            state = what(j["title"], j.get("internship"))
+            state = ((f"on {intern.SOURCE_NAMES[k['how']]}" if k.get("how") in intern.SOURCE_NAMES else f"found on its {k.get('how')} site")
+                     if k.get("url") else "not found on its site yet" if k else "new") \
                 if state == "intern" else state
             out(f"    {j['title'][:50]} | {j['company'][:28]} | {j['place'][:30] or '-'}  [{state}]")
     if not shown:
-        out(f"No job alert emails in the last {days} days (LinkedIn's come from {LINKEDIN_FROM}; Handshake's from "
+        out(f"No job alert emails in the last {days} days (LinkedIn's come from {' or '.join(LINKEDIN_FROM)}; Handshake's from "
             f"{HANDSHAKE_SITE}, or forwarded to this Gmail).")
 
 

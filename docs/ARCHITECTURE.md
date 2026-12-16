@@ -59,9 +59,10 @@ Job pool
   postings.py     reads one posting from a company's own job site, no login; public addresses only (allowed_host),
                   never LinkedIn or Handshake (never_read); Client.post_json for job lists searched by POST.
   alerts.py       your LinkedIn / Handshake job alert emails (read-only Gmail, mail.session): kind(), jobs_in() (cards,
-                  view_cards, fields), what() / season(); each internship looked up on the company's job site (find:
-                  boards_for in zshah101's registry, guesses, board_request / board_jobs, best_match); update() -> the
-                  listings intern.refresh merges ("linkedin" / "handshake"); check() = `nuauto intern alerts`.
+                  view_cards + tail_fields, fields, handshake_cards), what() / season(); each internship looked up on
+                  the lists (by_company) and the company's job site (find: boards_for in zshah101's registry, guesses,
+                  board_request / board_jobs, best_match: level, near); update() -> the listings intern.refresh merges
+                  ("linkedin" / "handshake"); check() = `nuauto intern alerts`.
   daily.py        what the homelab timers run. main() -> scan() (via step()), applications(), reminders() (the morning
                   message: morning(), its lines; record_hand_applications()), internships(); run_claude(); messages:
                   notify() / discord(), alert() (a problem, once a day each), later() (a line for the next morning).
@@ -241,9 +242,11 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_assist    the agent's guard, answer bank, slots, passwords, uploads, by-hand rows
   test_accounts  accounts.py: sites, Bitwarden export / import of your own logins
   test_mail      mail.py: Gmail's format, which mail counts, the `email` command
-  test_alerts    alerts.py: which mail is an alert, reading LinkedIn's and Handshake's (forwarded, Safe Links) jobs, the
-                 companies' job lists and the matching posting, Gmail -> listings (no login, another inbox), the alerts
-                 in intern.py (merge, dedupe, unread at once, the season flag, refresh), postings' LinkedIn / Handshake block
+  test_alerts    alerts.py: which mail is an alert, reading LinkedIn's (its real layout) and Handshake's (job cards,
+                 tracked links; forwarded, Safe Links, classes dropped) jobs, the companies' job lists and the matching
+                 posting (titles and places as job sites write them), the lists first, Gmail -> listings (no login,
+                 another inbox), the alerts in intern.py (merge, dedupe: an unreadable alert job never hides a list's,
+                 unread at once, the season flag, refresh), postings' LinkedIn / Handshake block
   test_workday   workday.py: Candidate Home's address, statuses, where a password may go, row matching (no browser)
   test_remote    remote.py: queue, claims, nuworks_turn, assist.run's claim step; Today's internship items (gui.intern_todo, gui.focus)
   test_review    review.py and the homelab app's handler rules, sessions' backend

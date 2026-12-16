@@ -8,6 +8,7 @@ import base64
 import http.server
 import json
 import os
+import re
 import tempfile
 import threading
 from datetime import date, datetime, time, timedelta
@@ -137,6 +138,33 @@ assert K({"from": "Me <student@school.example>", "subject": "Fwd: alert", "plain
 assert K({"from": "A friend <friend@example.com>", "subject": "saw this on handshake", "plain": "joinhandshake.com"}) is None
 assert K({"from": "Recruiter <hr@joinhandshake.com.example.com>", "subject": "jobs"}) is None  # (not Handshake's address)
 
+# LinkedIn's plain text as its 2025-26 alerts write it (made-up jobs): the email's own lines and a link line before the
+# first job, badges after the place, a place with no state, the other job link form
+LINKEDIN_REAL = """Your job alert for security intern in United States
+A new job matches your preferences.
+Manage alerts: https://www.linkedin.com/comm/jobs/alerts?lipi=urn%3Ali%3Apage%3Aemail_email_job_alert_digest_01
+
+Security Engineering Intern
+Acme Robotics
+Greater Boston
+1 school alum
+Apply with resume & profile
+View job: https://www.linkedin.com/comm/jobs/view/4100000011/?trackingId=qM%3D%3D&refId=ByteString%28length%3D16%29
+
+---------------------------------------------------------
+
+Detection Engineering Intern
+Example Grid Co
+Lahore
+This company is actively hiring
+Responses managed off LinkedIn
+View job: https://www.linkedin.com/comm/jobs/search?currentJobId=4100000012&trk=eml
+
+---------------------------------------------------------
+
+See all jobs on LinkedIn: https://www.linkedin.com/comm/jobs/search?keywords=security+intern
+"""
+
 # links a mail program wrapped
 assert alerts.unwrap(safelink("https://app.joinhandshake.com/stu/jobs/1?a=b").replace("&amp;", "&")) == \
     "https://app.joinhandshake.com/stu/jobs/1?a=b"
@@ -157,6 +185,15 @@ assert [(j["id"], j["company"], j["place"]) for j in got[2:]] == [
 assert alerts.jobs_in({"plain": "", "html": LINKEDIN_HTML}, "linkedin") == LI_JOBS  # the HTML's job cards
 assert alerts.jobs_in({"plain": LINKEDIN_LINKED_TEXT, "html": ""}, "linkedin") == LI_JOBS  # "text <link>" lines
 assert alerts.jobs_in({"plain": "Nothing here", "html": "<p>hi</p>"}, "linkedin") == []
+assert [(j["id"], j["title"], j["company"], j["place"]) for j in alerts.jobs_in({"plain": LINKEDIN_REAL}, "linkedin")] == [
+    ("4100000011", "Security Engineering Intern", "Acme Robotics", "Greater Boston"),
+    ("4100000012", "Detection Engineering Intern", "Example Grid Co", "Lahore")]
+assert alerts.tail_fields(["Security Intern", "Acme · Boston, MA"]) == ("Security Intern", "Acme", "Boston, MA")
+assert alerts.tail_fields(["Security Intern", "Acme", "Boston, MA", "Some new badge"]) == \
+    ("Security Intern", "Acme", "Boston, MA")  # a badge the patterns don't know, after a place that looks like one
+assert alerts.tail_fields(["Security Intern"]) is None and alerts.tail_fields([]) is None
+assert alerts.kind({"from": "LinkedIn Job Alerts <jobs-listings@linkedin.com>", "subject": "x"}) == "linkedin"
+assert alerts.kind({"from": "LinkedIn <notifications-noreply@linkedin.com>", "subject": "Your posts"}) is None
 HS_JOBS = [
     {"id": "9876543", "title": "Cybersecurity Intern - Summer 2027", "company": "Example Grid Co", "place": "Hartford, CT",
      "link": "https://app.joinhandshake.com/jobs/9876543"},
@@ -165,8 +202,48 @@ HS_JOBS = [
 ]
 assert alerts.jobs_in({"plain": "", "html": HANDSHAKE_HTML}, "handshake") == HS_JOBS
 assert alerts.jobs_in({"plain": "", "html": HANDSHAKE_FORWARD}, "handshake") == HS_JOBS  # Safe Links unwrapped
+
+
+# Handshake's job cards as its 2026 alerts write them (made-up jobs): one link per job, its click-tracking address (no job
+# number in it), holding the employer, the title and a line of pay, kind of job and place
+def hs_card(href, employer, title, meta):
+    return (f'<a href="{href}" style="color:#000"><table><tr><td><span class="job-list-employer">{employer}</span></td></tr>'
+            f'<tr><td><span class="job-list-title">{title}</span></td></tr>'
+            f'<tr><td><span class="job-list-meta">{meta}</span></td></tr></table></a>')
+
+
+HS_REAL = ("<html><body><p>New jobs for your saved search</p>"
+           + hs_card("https://email.mg.joinhandshake.com/c/eJyNkMFuwyAQRL8GjgaA1", "Example Grid Co", "Grid Security Analyst",
+                     "$28/hr • Internship • Hartford, CT (Onsite)")
+           + hs_card("https://email.mg.joinhandshake.com/c/eJyNkMFuwyAQRL8GjgaB2", "Acme Health", "Security Operations Intern",
+                     "Internship • Remote")
+           + hs_card("https://email.mg.joinhandshake.com/c/eJyNkMFuwyAQRL8GjgaC3", "Example Bank", "Teller",
+                     "$18/hr • Part-time job • Boston, MA (Onsite)")
+           + '<p><a href="https://app.joinhandshake.com/stu/postings?saved_search=1">See all jobs</a> '
+           + '<a href="https://email.mg.joinhandshake.com/c/eJyNkMFuwyAQRL8unsub">Unsubscribe</a></p></body></html>')
+hs = alerts.jobs_in({"html": HS_REAL}, "handshake")
+assert [(j["title"], j["company"], j["place"], j.get("internship", False)) for j in hs] == [
+    ("Grid Security Analyst", "Example Grid Co", "Hartford, CT (Onsite)", True),
+    ("Security Operations Intern", "Acme Health", "Remote", True),
+    ("Teller", "Example Bank", "Boston, MA (Onsite)", False)], hs
+assert hs[0]["link"] == "https://email.mg.joinhandshake.com/c/eJyNkMFuwyAQRL8GjgaA1" and hs[0]["id"].startswith("c")
+assert [j["id"] for j in alerts.jobs_in({"html": HS_REAL}, "handshake")] == [j["id"] for j in hs]  # the same each time
+assert postings.never_read("email.mg.joinhandshake.com")  # (that link: shown to you, never opened by NUauto)
+# forwarded by Outlook (Safe Links around every link), or by a mail program that dropped the classes: the same jobs
+fw = re.sub(r'href="([^"]+)"', lambda m: f'href="{safelink(m.group(1))}"', HS_REAL)
+assert [(j["id"], j["link"]) for j in alerts.jobs_in({"html": fw}, "handshake")] == [(j["id"], j["link"]) for j in hs]
+bare = re.sub(r' class="job-list-\w+"', "", HS_REAL)
+assert [(j["title"], j["company"], j["place"]) for j in alerts.jobs_in({"html": bare}, "handshake")] == \
+    [(j["title"], j["company"], j["place"]) for j in hs]
+# Handshake's own kind of job counts: an internship whose title doesn't say so is kept
+assert alerts.what("Grid Security Analyst", True) == "intern" and alerts.what("Grid Security Analyst") == "not an internship"
+assert alerts.what("Security Co-op", True) == "not an internship"
+assert alerts.kind({"from": "Handshake <jobs@notify.joinhandshake.com>", "subject": "Jobs and events for you"}) == "handshake"
 assert alerts.JOB_LINKS["linkedin"].search("https://www.linkedin.com/jobs/view/security-intern-at-acme-4100000009").group(1) == \
     "4100000009"  # (the public page's form)
+assert alerts.JOB_LINKS["linkedin"].search("https://www.linkedin.com/comm/jobs/collections/recommended/?currentJobId=4100000010"
+                                           ).group(1) == "4100000010"
+assert not alerts.JOB_LINKS["linkedin"].search("https://www.linkedin.com/comm/jobs/alerts?lipi=urn%3Ali%3A12345678")
 
 # what NUauto keeps of a title: internships for TERM (or no season named)
 assert intern.TERM == "Summer 2027"
@@ -224,6 +301,7 @@ assert R(E["workday"], "cybersecurity intern") == ("POST", "https://examplebank.
 assert R({**E["workday"], "host": "wd3.myworkdaysite.com"}, "x")[1] == "https://wd3.myworkdaysite.com/wday/cxs/examplebank/External/jobs"
 assert R(E["oracle"], "x")[1].startswith("https://x.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?")
 assert "siteNumber%3DCX_1" in R(E["oracle"], "x")[1]
+assert "keyword%3Dsecurity+intern%2CsortBy%3DRELEVANCY" in R(E["oracle"], "security intern")[1]  # ("intern" alone: every job)
 assert R({"name": "Acme", "slug": "acme", "ats": "breezy"}, "x") is None and R({"ats": "workday", "slug": "a"}, "x") is None
 B = alerts.board_jobs
 assert B(E["greenhouse"], GH)[0] == {"title": "Security Engineering Intern (Summer 2027)", "location": "Boston, MA",
@@ -256,19 +334,55 @@ assert M(found, "Security Engineering Intern", "Austin, TX") is None  # not in t
 assert M(found, "Security Engineering Intern", "")["url"].endswith("/7001")  # (no place: the first)
 assert M(found, "Mechanical Intern", "Boston, MA")["url"].endswith("/7002")  # a word apart, the only such title there
 longer = [{"title": "Software Engineer Intern, Machine Learning", "url": "https://a.example.com/3", "location": "", "posted": None}]
-assert M(longer, "Software Engineer Intern", "") is None  # two words more: maybe another job (never scored as this one)
+assert M(longer, "Software Engineer Intern", "")["url"] == "https://a.example.com/3"  # two words more, the only one
+much = [{"title": "Software Engineer Intern, Machine Learning Platform Infrastructure", "url": "https://a.example.com/4",
+         "location": "", "posted": None}]
+assert M(much, "Software Engineer Intern", "") is None  # four more: maybe another job (never scored as this one)
+assert M([{"title": "Security Analyst Engineer Intern", "url": "u", "location": "", "posted": None}], "Security Intern", "") is None
 two = [{"title": "Security Analyst Intern", "url": "https://a.example.com/1", "location": "", "posted": None},
        {"title": "Security Engineer Intern", "url": "https://a.example.com/2", "location": "", "posted": None}]
 assert M(two, "Security Intern", "") is None  # both fit "security intern": which one is unknown
 assert M(two[:1], "Security Intern", "")["url"] == "https://a.example.com/1"  # (only one fits)
 assert M(two, "Intern", "") is None  # (one word: never by words alone)
 assert M(B(E["workday"], WORKDAY), "Summer 2027 Cybersecurity Intern", "New York City Metropolitan Area")  # "2 Locations"
+# a company's posting of several with that title: the one for TERM, the newest
+dup = [{"title": "Site Reliability Intern", "url": "https://a.example.com/old", "location": "El Segundo, CA", "posted": "2026-03-01"},
+       {"title": "Site Reliability Intern", "url": "https://a.example.com/new", "location": "El Segundo", "posted": "2026-12-01"},
+       {"title": "Site Reliability Intern - Fall 2026", "url": "https://a.example.com/fall", "location": "El Segundo, CA",
+        "posted": "2026-12-10"}]
+assert M(dup, "Site Reliability Intern", "El Segundo, CA")["url"] == "https://a.example.com/new"
+# an internship is never matched to a job that isn't one (unless the titles are the same)
+senior = [{"title": "Sr AI Engineer, Platform", "url": "https://a.example.com/sr", "location": "Boise, ID", "posted": None}]
+assert M(senior, "AI Engineer Platform Intern", "Boise, ID") is None
+assert M(senior, "AI Engineer, Platform", "Boise, ID", internship=True) is None
+assert M([{**senior[0], "title": "AI Engineer Platform Co-op"}], "AI Engineer Platform Intern", "Boise, ID")
+assert M([{**senior[0], "title": "Grid Security Analyst"}], "Grid Security Analyst", "", internship=True)  # (the same title)
+# titles as job sites write them, places as they give them
+L = alerts.level
+assert L("Security Engineering Intern", "Security Engineering Intern (Summer 2027)") == 3
+assert L("Software Engineer (FDE / Platform) - Intern", "Software Engineer Intern, FDE / Platform") == 2  # (any order)
+assert L("Campus Undergraduate Summer Internship Program - 2027 Product Development, Consumer Services - New York, NY",
+         "Product Development Intern - Consumer Services", {"new", "york", "ny"}) == 2
+assert L("2027 Example Summer Internship Program - Engineering (Developer) - Tampa, FL", "Engineering Developer Intern",
+         {"example", "tampa", "fl"}) == 2  # (the company's name and the place left out)
+assert L("Example Security Intern", "Security Analyst Intern", {"example"}) == 1
+assert L("Security Intern", "Security Analyst Engineer Intern") == 0 and L("Security Intern", "Software Intern") == 0
+assert L("Intern", "Security Intern") == 0 and L("Summer 2027 Intern", "Intern - Summer 2027") == 3
+N, P = alerts.near, alerts.place_of
+assert N(P("San Francisco, CA"), P("San Francisco")) and N(P("Seattle, WA"), P("Redmond, WA"))
+assert not N(P("Boston, MA"), P("New York, NY")) and not N(P("Boston, MA"), P("Chicago"))
+assert N(P("Atlanta, GA"), P("Georgia Virtual")) and N(P("Chicago, IL"), P("Remote - US")) and N([], P("Boston, MA"))
+assert N(P("Sunnyvale, CA"), P("Sunnyvale, California - HQ")) and N(P("Medina, MN"), P("Medina, Minnesota"))
+assert alerts.search_words("Campus Undergraduate Summer Internship Program - 2027 Product Development, Consumer Services - "
+                           "New York, NY", {"new", "york", "ny"}) == "product development consumer services internship"
+assert alerts.search_words("Summer 2027 Cybersecurity Intern") == "cybersecurity intern"
 
 # the registry: the company's boards, the same name first
 REG = [{"name": "Acme", "slug": "acme", "ats": "ashby"}, {"name": "Acme Robotics", "slug": "acmerobotics", "ats": "greenhouse"},
        {"name": "Acme Health", "slug": "acmehealth", "ats": "lever"}, E["workday"], {"name": "Broken"}]
 assert [e["slug"] for e in alerts.boards_for("Acme Robotics, Inc.", REG)] == ["acmerobotics", "acme"]
 assert [e["slug"] for e in alerts.boards_for("Example Bank", REG)] == ["examplebank"] and alerts.boards_for("Nobody", REG) == []
+assert [e["slug"] for e in alerts.boards_for("EXL", [{"name": "Example Lab (EXL)", "slug": "exl", "ats": "lever"}])] == ["exl"]
 assert [(e["ats"], e["slug"]) for e in alerts.guesses("Example Grid Co")] == \
     [("greenhouse", "examplegrid"), ("lever", "examplegrid"), ("ashby", "examplegrid")]  # ("Co": like "Inc", left out)
 assert alerts.guesses("Abc") == []  # (too short a name to guess a board by)
@@ -287,7 +401,10 @@ class FakeClient:
         return self.answers[url]
 
     def post_json(self, url, body):
-        self.asked.append((url, body["searchText"] if "searchText" in body else body.get("query")))
+        q = body["searchText"] if "searchText" in body else body.get("query")
+        self.asked.append((url, q) if not body.get("offset") else (url, q, body["offset"]))
+        if (url, q, body.get("offset", 0)) in self.answers:  # (a search's own answer, by its words and page)
+            return self.answers[(url, q, body.get("offset", 0))]
         if url not in self.answers:
             raise postings.Unreadable("HTTP 404")
         return self.answers[url]
@@ -310,6 +427,33 @@ hit = alerts.find({"title": "Cybersecurity Intern - Summer 2027", "company": "Ex
 assert hit["how"] == "lever" and hit["url"].startswith("https://jobs.lever.co/examplegridco/")  # a guessed board (not in the registry)
 assert "https://boards-api.greenhouse.io/v1/boards/examplegrid/jobs" in client.asked  # (guessed there first: a 404)
 assert alerts.find({"title": "Security Operations Intern", "company": "Acme Health", "place": "Remote"}, REG, client, cache) is None
+# a search that wants every word: none found with the title's, so fewer words; Workday's next page when one is full
+page = {"total": 25, "jobPostings": [{"title": f"Analyst {i}", "externalPath": f"/job/Boston-MA/Analyst_{i}",
+                                      "locationsText": "Boston, MA"} for i in range(20)]}
+page2 = {"total": 25, "jobPostings": [{"title": "Information Technology - Development and Infrastructure Intern",
+                                       "externalPath": "/job/Boston-MA/IT_R777", "locationsText": "Boston, MA"}]}
+wd = FakeClient({(WD_URL, "information technology development infrastructure intern", 0): {"total": 0, "jobPostings": []},
+                 (WD_URL, "information technology development", 0): page,
+                 (WD_URL, "information technology development", 20): page2})
+hit = alerts.find({"title": "Information Technology - Development and Infrastructure Intern", "company": "Example Bank",
+                   "place": "Boston, MA"}, REG, wd, {})
+assert hit and hit["url"].endswith("/job/Boston-MA/IT_R777"), (hit, wd.asked)
+assert wd.asked == [(WD_URL, "information technology development infrastructure intern"),
+                    (WD_URL, "information technology development"), (WD_URL, "information technology development", 20)], wd.asked
+
+# the internship lists first: the job may already be there, with its link on the company's own site
+LISTED = {"sbb22": {"id": "sbb22", "company": "Acme Health", "title": "Security Operations Intern", "locations": ["Remote"],
+                    "url": "https://acmehealth.example.com/careers/123", "active": True, "posted": "2026-12-05"},
+          "slx1": {"id": "slx1", "list": "linkedin", "company": "Acme Health", "title": "Security Operations Intern",
+                   "locations": [], "url": "https://www.linkedin.com/jobs/view/1/", "active": True, "via": {"link": "x"}},
+          "scc9": {"id": "scc9", "company": "Acme Health", "title": "Security Operations Intern", "locations": ["Remote"],
+                   "url": "https://acmehealth.example.com/careers/99", "active": False}}
+lists = alerts.by_company(LISTED)
+assert [x["id"] for x in lists["acme"]] == ["sbb22"]  # (not an alert's own job, nor a closed one)
+asked = len(client.asked)
+assert alerts.find({"title": "Security Operations Intern", "company": "Acme Health", "place": "Remote"}, REG, client, cache,
+                   lists) == {"url": "https://acmehealth.example.com/careers/123", "how": "simplify", "posted": "2026-12-05"}
+assert len(client.asked) == asked  # (no job site asked)
 
 # ---------------------------------------------------------------- Gmail (a stand-in) -> the kept jobs -> listings
 
@@ -363,7 +507,8 @@ client = FakeClient({GH_URL: GH, LEVER_GUESS: LEVER})  # (Example Bank's Workday
 logs = []
 data, changed = alerts.update(logs.append, today=TODAY, session=gmail, client=client)
 assert changed and set(data) == {"linkedin", "handshake"}, logs
-assert gmail.queries[0].startswith("newer_than:14d -in:trash -in:sent (from:jobalerts-noreply@linkedin.com OR from:joinhandshake.com")
+assert gmail.queries[0].startswith("newer_than:14d -in:trash -in:sent (from:jobalerts-noreply@linkedin.com OR "
+                                   "from:jobs-listings@linkedin.com OR from:joinhandshake.com")
 li = {x["id"]: x for x in data["linkedin"]}
 assert set(li) == {"4100000001", "4100000002"}  # (not the co-op in another season, not the analyst job)
 assert li["4100000001"]["url"] == "https://job-boards.greenhouse.io/acmerobotics/jobs/7001" and li["4100000001"]["active"]
@@ -375,7 +520,7 @@ hs = {x["id"]: x for x in data["handshake"]}
 assert hs["9876543"]["url"].startswith("https://jobs.lever.co/") and hs["9876544"]["url"] == "https://app.joinhandshake.com/jobs/9876544"
 assert any(ln.startswith("your LinkedIn alerts: 1 new email, 4 new jobs (2 internships)") for ln in logs), logs
 assert any(ln.startswith("your Handshake alerts: 1 new email, 2 new jobs (2 internships)") for ln in logs), logs
-assert any("looked up 4 on the companies' job sites, found 2" in ln for ln in logs), logs
+assert any("looked up 4 on the lists and the companies' job sites, found 2" in ln for ln in logs), logs
 st = intern.load("alerts.json", {})
 assert st["messages"]["m2"]["source"] is None and st["messages"]["m1"]["jobs"] == 4  # (read once: never again)
 assert st["jobs"]["linkedin:4100000002"]["tries"] == 1 and st["jobs"]["linkedin:4100000003"]["what"] == "not an internship"
@@ -440,6 +585,14 @@ simplify = intern.slim({"id": "aa11", "company_name": "Acme Robotics", "title": 
                         "active": True, "terms": ["Summer 2027"], "date_posted": "2026-12-01"})
 both, _ = intern.mark_dupes({**listings, "saa11": {**simplify, "first_seen": "2026-12-10"}})
 assert both["sl4100000001"].get("dup_of") == "saa11" and not both["saa11"].get("dup_of")
+# a list's copy of a job only in the alert (NUauto can't read the alert's link), even one that came later: the list's is
+# shown, the alert's is the duplicate (and one marked a duplicate of the alert's earlier is shown again)
+later = intern.slim({"id": "cc33", "company_name": "Example Bank", "title": "Summer 2027 Cybersecurity Intern",
+                     "locations": ["New York, NY"], "url": "https://examplebank.example.com/jobs/77", "active": True,
+                     "terms": ["Summer 2027"], "date_posted": "2026-12-15"})
+for extra in ({}, {"dup_of": "sl4100000002"}):
+    after, _ = intern.mark_dupes({**listings, "scc33": {**later, "first_seen": "2026-12-18", **extra}})
+    assert after["sl4100000002"].get("dup_of") == "scc33" and not after["scc33"].get("dup_of"), extra
 # a job only in the alert (its link is LinkedIn's): never read, shown unread at once (once triage keeps it)
 assert intern.alert_only(x2) and not intern.alert_only(x1)
 todo = intern.fetch_todo(listings, {"sl4100000001": {"keep": True}, "sl4100000002": {"keep": True}}, set(), {}, TODAY)

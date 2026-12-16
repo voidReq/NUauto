@@ -483,9 +483,11 @@ def mark_dupes(listings):
     shared = {k for (_, k), t in titles.items() if len(t) > 1 and (
         not (isinstance(k, tuple) or k in numbered) or any(not alike(a, b) for a in t for b in t))}
     by_key, by_title = {}, {}  # the first listings only: link or (company, number) -> ids; title -> ids
-    for x in sorted(out.values(), key=lambda x: (x.get("first_seen") or "", order.get(x.get("list", "simplify"), 99),
+    # (an alert's job NUauto can't read, alert_only, comes after every other: a list's copy of it, readable, is the one
+    # shown, even if it came later)
+    for x in sorted(out.values(), key=lambda x: (alert_only(x), x.get("first_seen") or "", order.get(x.get("list", "simplify"), 99),
                                                  x.get("posted") or "", x["id"])):  # (posted: a repeat's later)
-        if x.get("dup_of") in out:
+        if x.get("dup_of") in out and not alert_only(out[x["dup_of"]]):
             continue
         mine, ks, t = x.get("list", "simplify"), [k for k in keys(x) if k not in shared], title_key(x["title"])
         other = lambda i: out[i].get("list", "simplify") != mine  # noqa: E731
