@@ -142,8 +142,9 @@ SECRETS AND STATE (never print or log any of these; all mode 600)
   transcript.pdf        (yes)   (yes)    your unofficial transcript (transcript_path: the GUI's copy local/transcript.pdf,
                                          or any place on the laptop); with remote_assist sync.push copies it there (via
                                          a 600 copy in local/), at once when given in the GUI (sync.push_documents)
-  gmail_token.json      yes     (yes)    the read-only Gmail login for the assistant's email codes (`nuauto login gmail`;
-                                         renewed by `nuauto login google`); with remote_assist sync.push (if newer)
+  gmail_token.json      yes     (yes)    the read-only Gmail login for the assistant's email codes and the internship
+                                         job alert emails (`nuauto login gmail`; renewed by `nuauto login google`); with
+                                         remote_assist sync.push (if newer)
   gui.lock              yes     (yes)    the running GUI (pid, port, a secret that only opens a window); never synced
                                          (the homelab's is nuauto-web's)
   review_devices.json   no      (yes)    the devices paired with the homelab's page (key hashes only); never synced

@@ -2477,7 +2477,7 @@ screens.settings = async (view) => {
       el("div", { class: "row between" }, el("span", { text: "Claude Code" }), el("button", { class: "btn small", text: "Log in", onclick: () => action("login_claude") })),
       el("div", { class: "row between", testid: "gmail-login" }, el("div", {}, el("span", { text: "Gmail (optional)" }),
         el("div", { class: "small muted", text: d.gmail.ready ? (d.gmail.days_left != null ? `read-only; ${Math.max(0, d.gmail.days_left)} days left` : "read-only") :
-          "read-only, for the assistant's email codes and links" })),
+          "read-only, for the assistant's email codes and links, and your job alert emails" })),
         el("button", { class: "btn small", text: d.gmail.ready ? "Log in again" : "Log in", testid: "btn-login-gmail", onclick: () => action("login_gmail") })),
       d.gmail.ready ? null : el("p", { class: "small muted" }, "Gmail first needs its API turned on in your Google Cloud project: ",
         linkOut("https://console.cloud.google.com/apis/library/gmail.googleapis.com", "Gmail API"), ". Use the inbox of the assistant's account email (Assistant tab)."),
@@ -2842,7 +2842,8 @@ function deploysPanel(h, post) {
 }
 
 // Summer internships (optional; local_config "internships", intern.py): on / off, the term as the lists name it, the
-// bar to enter your pool (empty: your co-ops'), and the lists' addresses. Settings and setup's step are the same.
+// bar to enter your pool (empty: your co-ops'), the lists' addresses, and your job alert emails (alerts.py) on / off.
+// Settings and setup's step are the same.
 function internshipsPanel(ii, done) {
   const term = el("input", { type: "text", value: ii.term, maxlength: "40", "aria-label": "Term", testid: "in-term" });
   const bar = el("input", { type: "number", min: "1", max: "100", value: ii.threshold == null ? "" : String(ii.threshold),
@@ -2865,6 +2866,16 @@ function internshipsPanel(ii, done) {
       el("label", { class: "field" }, "Match % to enter your pool", el("span", { class: "muted small", text: "Empty: the same bar as your co-ops (a kind of work's lower bar still counts)." }), bar),
       ...lists.map(([k, name, inp]) => el("label", { class: "field" }, `${name}'s address`,
         el("span", { class: "muted small", text: "Its list file (empty: not read)." }), inp)),
+      el("div", { class: "row between", testid: "in-alerts" }, el("div", {},
+        el("div", { class: "row" }, el("b", { text: "Job alert emails" }),
+          el("span", { class: `chip ${ii.alerts && ii.gmail ? "ok" : "off"}`, text: ii.alerts ? (ii.gmail ? "on" : "needs Gmail") : "off",
+            testid: "in-alerts-status" })),
+        el("div", { class: "small muted", text: ii.gmail
+          ? "Your LinkedIn and Handshake job alerts (in your Gmail) add internships too: each is looked up on the company's own site. NUauto never opens LinkedIn or Handshake."
+          : "Your LinkedIn and Handshake job alerts can add internships too: it needs the Gmail login (Settings > Status, Logins)." })),
+        el("button", { class: "btn small", testid: "in-alerts-toggle", text: ii.alerts ? "Turn off" : "Turn on",
+          onclick: () => saveSettings({ internships: { on: true, alerts: !ii.alerts } },
+            ii.alerts ? "Job alerts: off." : "Job alerts: on (the next update reads them).", done) })),
       el("div", {}, el("button", { class: "btn small primary", text: "Save", testid: "in-save", onclick: () => saveSettings({ internships: {
         on: true, term: term.value, threshold: bar.value, lists: Object.fromEntries(lists.map(([k, , inp]) => [k, inp.value.trim()])) } },
       "Saved: the next update reads them.", done) })),

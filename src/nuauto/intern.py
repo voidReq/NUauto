@@ -1,8 +1,10 @@
 """Summer 2027 internships from public lists (SimplifyJobs' github.com/SimplifyJobs/Summer2027-Internships,
 vanshb03's github.com/vanshb03/Summer2027-Internships and zshah101's automated list
 github.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships; a job on several is kept once): a
-second pool, built like the NUworks co-op pool (jobs.py), for jobs that are not on NUworks. Approved ones go in the
-sheet's Other jobs tab (no weekly or total cap); `nuauto assist other <row>` applies on the company's site.
+second pool, built like the NUworks co-op pool (jobs.py), for jobs that are not on NUworks. Also the internships your
+LinkedIn and Handshake job alert emails list (alerts.py: read with the read-only Gmail login, each looked up on the
+company's own job site). Approved ones go in the sheet's Other jobs tab (no weekly or total cap); `nuauto assist other
+<row>` applies on the company's site.
 
   nuauto intern update     check the lists (each downloaded only when it changed; the same job on two lists is
                            kept once, from the list that had it first), then: rules -> Claude triage (titles:
@@ -17,6 +19,7 @@ sheet's Other jobs tab (no weekly or total cap); `nuauto assist other <row>` app
   nuauto intern stats      how far each step is
   nuauto intern pool       print the pool
   nuauto intern fetch <url> [--browser]   read one posting now (nothing saved)
+  nuauto intern alerts [days]   what your job alert emails list (read now, nothing saved; alerts.py)
 
 On when local_config.json has "internships" (an object; {} = the defaults in DEFAULTS). Nothing here applies to
 anything. Data in data/intern/; ratings share data/ratings.json (internship ids start with "s").
@@ -41,8 +44,13 @@ from nuauto import jobs
 # ("Summer"): its year is the one in the list's address. zshah101's (data/jobs.json: read by its own code from the
 # companies' job boards several times a day) has its own format: as_listings turns it into theirs.
 LISTS = (("simplify", "Simplify's list", "s"), ("vansh", "vanshb03's list", "sv"), ("zshah", "zshah101's list", "sz"))
-NAMES = {k: name for k, name, _ in LISTS}
-PREFIXES = {k: prefix for k, _, prefix in LISTS}
+# Your job alert emails (alerts.py), after the lists: a job a list has too is kept from the list (same day) or from
+# whichever had it first
+ALERT_SOURCES = (("linkedin", "your LinkedIn alerts", "sl"), ("handshake", "your Handshake alerts", "sh"))
+SOURCES = LISTS + ALERT_SOURCES
+NAMES = {k: name for k, name, _ in LISTS}  # the lists Settings shows, each with its file's address
+SOURCE_NAMES = {k: name for k, name, _ in SOURCES}
+PREFIXES = {k: prefix for k, _, prefix in SOURCES}
 DEFAULTS = {
     "term": "Summer 2027",  # as Simplify's list names it
     "lists": {  # each list's file ("" = not read)
@@ -55,6 +63,7 @@ DEFAULTS = {
     "browser_per_run": 40,  # ...and by the hidden browser, for pages built by JavaScript (10-20 s each)
     "score_per_run": 120,   # postings Claude scores per run (20 per call, about 3 minutes each)
     "threshold": None,      # match % to enter the pool; None = the co-ops' bar (preferences "threshold")
+    "alerts": True,         # also your job alert emails (alerts.py; needs the Gmail login)
 }
 _CFG = config.LOCAL.get("internships")
 ENABLED = isinstance(_CFG, dict) or _CFG is True
@@ -108,9 +117,9 @@ def load_details():
 # ---------------------------------------------------------------- the lists (pure parts: offline-tested)
 
 def listing_id(list_id, prefix="s"):
-    """Our id for a listing: the list's prefix ("s" Simplify's, "sv" vanshb03's, "sz" zshah101's) + its id without
-    dashes (letters and digits only, like NUworks ids). Simplify's ids are hex (and zshah101's: as_listings), so no "s"
-    id ever starts with "sv" or "sz"."""
+    """Our id for a listing: the list's prefix ("s" Simplify's, "sv" vanshb03's, "sz" zshah101's; "sl" / "sh" your
+    LinkedIn / Handshake alerts) + its id without dashes (letters and digits only, like NUworks ids). Simplify's ids are
+    hex (and zshah101's: as_listings), so no "s" id ever starts with "sv", "sz", "sl" or "sh"."""
     return prefix + re.sub(r"[^0-9a-z]", "", str(list_id).lower())
 
 
@@ -120,7 +129,7 @@ def list_of(i):
 
 
 def list_name(i):
-    return NAMES[list_of(i)]
+    return SOURCE_NAMES[list_of(i)]
 
 
 def clean_url(url):
@@ -149,7 +158,8 @@ def slim(sim, key="simplify"):
             "url": clean_url(sim.get("url")), "category": str(sim.get("category") or ""),
             "degrees": [str(x) for x in sim.get("degrees") or []], "sponsorship": str(sim.get("sponsorship") or ""),
             "posted": _day(sim.get("date_posted")), "updated": _day(sim.get("date_updated")),
-            "active": bool(sim.get("active")), "terms": [str(x) for x in sim.get("terms") or []]}
+            "active": bool(sim.get("active")), "terms": [str(x) for x in sim.get("terms") or []],
+            **({"via": sim["via"]} if isinstance(sim.get("via"), dict) else {})}  # (an alert's: alerts.as_listings)
 
 
 def in_term(sim, year=None):
@@ -461,7 +471,7 @@ def mark_dupes(listings):
     one job on two of the company's boards, or several openings), shown once. Once a duplicate, always: a stale copy
     never comes back when the first one closes. Returns (listings, duplicates)."""
     out = {i: dict(x) for i, x in listings.items()}
-    order = {k: n for n, (k, _, _) in enumerate(LISTS)}
+    order = {k: n for n, (k, _, _) in enumerate(SOURCES)}
     company = lambda x: " ".join(company_words(x["company"])[:1])  # noqa: E731  (same_company checks the rest)
     keys = lambda x: [url_key(x["url"])] + ([(company(x), job_number(x["url"]))] if job_number(x["url"]) else [])  # noqa: E731
     titles, numbered = {}, set()
@@ -600,6 +610,17 @@ def refresh(log=print):
         year = re.search(r"20\d\d", url)
         listings, new[key], closed[key] = merge(listings, data, key=key, year=year and year.group())
         got = True
+    from nuauto import alerts
+    if alerts.enabled():  # your job alert emails (alerts.py): merged like a list, every run (a job closes 30 days on)
+        try:
+            data, changed = alerts.update(log)
+        except Exception as e:  # never in the lists' way
+            log(f"job alerts: skipped ({type(e).__name__}: {str(e)[:120]})")
+        else:
+            for key, items in data.items():
+                listings, n, c = merge(listings, items, key=key)
+                if n or c or changed:
+                    new[key], closed[key], got = n, c, True
     if real_links(listings, log) or got:
         listings, _ = mark_dupes(listings)
         save("listings.json", listings)
@@ -613,7 +634,7 @@ def refresh(log=print):
         again = sum(1 for x in dups if list_of(x["dup_of"]) == key)  # (its own: more openings)
         why = ([f"{len(dups) - again} another list had first"] if len(dups) > again else []) + \
             ([f"{again} more opening{'s' * (again > 1)} of a job it lists"] if again else [])
-        log(f"{NAMES[key]}: {len(mine) - len(dups)} open for {TERM}" + (f" (and {', '.join(why)})" if why else "")
+        log(f"{SOURCE_NAMES[key]}: {len(mine) - len(dups)} open for {TERM}" + (f" (and {', '.join(why)})" if why else "")
             + f", {len(first(new[key]))} new, {len(first(closed[key]))} closed")
     return [i for v in new.values() for i in first(v)], [i for v in closed.values() for i in first(v)]
 
@@ -675,11 +696,18 @@ def unreadable(failed, i):
     return (failed.get(i) or {}).get("tries", 0) >= TRIES
 
 
+def alert_only(listing):
+    """An alert's job not found on the company's own site (alerts.py): its link is LinkedIn's or Handshake's, which
+    NUauto never reads (postings.never_read). Review shows it unread at once (unread_entries)."""
+    from nuauto import postings
+    return postings.never_read(urlparse(str(listing.get("url") or "")).hostname)
+
+
 def fetch_todo(listings, triage, have, failed, today=None):
-    """Kept, open listings with no posting read yet: not given up on, not already tried today."""
+    """Kept, open listings with no posting read yet: not given up on, not already tried today, not an alert's link."""
     today = (today or date.today()).isoformat()
     todo = [x for i, x in listings.items() if rules(x)[0] and (triage.get(i) or {}).get("keep") and i not in have
-            and not unreadable(failed, i) and (failed.get(i) or {}).get("last") != today]
+            and not unreadable(failed, i) and (failed.get(i) or {}).get("last") != today and not alert_only(x)]
     return sorted(todo, key=lambda x: priority(x, triage))
 
 
@@ -912,10 +940,27 @@ def entry_rules(listing, d, score, cat, today=None, citizens=False):
         flags.append(f"mentions graduation {'/'.join(years)}")
     if citizens or CITIZENS in listing.get("sponsorship", "").lower():
         flags.append("US citizens only")
+    if listing.get("via") and not listing["via"].get("season"):  # an alert's job: the lists' are all for TERM
+        flag = season_flag(d)
+        if flag:
+            flags.append(flag)
     age = age_days(listing, today)
     if age is not None and age >= STALE_DAYS:
         flags.append(f"posted {age} days ago")
     return True, threshold, flags
+
+
+def season_flag(d):
+    """An alert's job whose title names no season (the lists' are all for TERM): what its posting says, as a flag; None
+    when it names TERM."""
+    text = f"{d.get('title') or ''} {d.get('description') or ''}"
+    word, year = TERM.split()[0], TERM.split()[-1]
+    if re.search(rf"\b{word}\s*(of\s*)?{year}\b|\b{year}\s*{word}\b", text, re.I):
+        return None
+    other = re.search(r"\b(spring|summer|fall|autumn|winter)\s*(?:of\s*)?(20\d\d)\b", text, re.I)
+    if other:
+        return f"the posting says {other.group(1).title()} {other.group(2)}: check the term"
+    return f"the season isn't stated: check it's {TERM}"
 
 
 def age_days(listing, today=None):
@@ -969,14 +1014,17 @@ def unread_entries(today=None):
     listings, triage, failed = load("listings.json", {}), load("triage.json", {}), load("failed.json", {})
     out = []
     for i, x in listings.items():
-        if rules(x)[0] and (triage.get(i) or {}).get("keep") and unreadable(failed, i):
+        only = alert_only(x)
+        if rules(x)[0] and (triage.get(i) or {}).get("keep") and (only or unreadable(failed, i)):
             out.append({"id": i, "title": x["title"], "company": x["company"], "location": "; ".join(x["locations"]),
                         "category": "uncategorized", "match": None, "rank": None, "threshold": None, "bonus": 0,
                         "tag": None, "closes": "", "why": "", "source": "simplify", "url": x["url"], "unread": True,
-                        "posted": x.get("posted"), "year_text": "",
-                        "flags": ["couldn't read the posting: open it to judge"] +
+                        "posted": x.get("posted"), "year_text": "", "alert_only": only,
+                        "flags": [f"only in {list_name(i)} (not found on the company's own site): open it to judge"
+                                  if only else "couldn't read the posting: open it to judge"] +
                                  ([f"posted {age_days(x, today)} days ago"] if (age_days(x, today) or 0) >= STALE_DAYS else []),
-                        "unread_why": failed[i].get("why", "")})
+                        "unread_why": "NUauto never opens LinkedIn or Handshake pages" if only
+                        else (failed.get(i) or {}).get("why", "")})
     return sorted(out, key=lambda e: e["posted"] or "", reverse=True)
 
 
@@ -1080,7 +1128,9 @@ def job_view(r, d, today=None):
     if r.get("unread"):
         return {"id": r["id"], "title": r["title"], "company": r["company"], "location": r["location"],
                 "category": r["category"], "category_label": jobs.category_label(r["category"]), "tag": None,
-                "match": None, "threshold": None, "score": "not scored: the posting could not be read", "taste": None,
+                "match": None, "threshold": None, "taste": None,
+                "score": "not scored: " + ("not found on the company's own site" if r.get("alert_only")
+                                           else "the posting could not be read"),
                 "pay": "", "closes": None, "closes_text": "no deadline listed", "soon": False, "external": None,
                 "flags": r["flags"], "why": r.get("unread_why", ""), "skills": [], "description": [],
                 "qualifications": [], **extra}
@@ -1091,7 +1141,8 @@ def sheet_item(r):
     """A queue entry as a new Other jobs tab row."""
     note = f"{TERM} internship ({list_name(r['id'])})"
     if r.get("unread"):
-        notes = f"{note}; not scored (the posting could not be read)"
+        notes = f"{note}; not scored (" + ("only in the alert: not found on the company's own site" if r.get("alert_only")
+                                          else "the posting could not be read") + ")"
     else:
         notes = f"{note}; " + jobs.sheet_item(r)["notes"]
     return {"url": r["url"], "company": r["company"], "title": r["title"], "notes": notes}
@@ -1214,6 +1265,12 @@ def stats():
         if mine or LIST_URLS.get(key):
             dups = sum(1 for x in mine if x.get("dup_of"))
             print(f"{name}: {len(mine)} open, {dups} of them another list had first")
+    for key, name, _ in ALERT_SOURCES:
+        mine = [x for x in listings.values() if x.get("list") == key and x.get("active")]
+        if mine:
+            dups = sum(1 for x in mine if x.get("dup_of"))
+            only = sum(1 for x in mine if not x.get("dup_of") and alert_only(x))
+            print(f"{name}: {len(mine)} open, {dups} of them on a list too, {only} not found on the company's own site")
     hows = {}
     for d in details.values():
         hows[d.get("how")] = hows.get(d.get("how"), 0) + 1
@@ -1257,6 +1314,13 @@ def main(argv):
     if cmd == "fetch" and rest:
         from nuauto import postings
         return postings.main(rest)
+    if cmd == "alerts" and len(rest) <= 1 and all(x.isdigit() for x in rest):  # read-only, on this machine
+        from nuauto import alerts
+        from nuauto import mail
+        try:
+            return alerts.check(int(rest[0]) if rest else alerts.DAYS)
+        except mail.NoAccess as e:
+            sys.exit(f"Job alerts: {e}")
     here = cmd == "update" and rest == ["--here"]  # on this machine even when a homelab runs it (e.g. before it has the code)
     if cmd not in ("update", "approve", "rate", "stats", "pool") or (rest and not here):
         sys.exit(__doc__)

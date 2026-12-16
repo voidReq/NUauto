@@ -5,7 +5,8 @@ Oracle, Eightfold, Workable, iCIMS), else the schema.org JobPosting data most ca
 else the page's own text, else the page opened in a hidden browser (pages built by JavaScript: TikTok, ByteDance...).
 Read-only: plain GET requests without cookies; the hidden browser only loads the page (nothing typed or clicked, no
 downloads, no images). At most one request a second to any one site, and never to an address inside your own network
-(a listing can link anywhere; checked again after every redirect).
+(a listing can link anywhere; checked again after every redirect). Never LinkedIn or Handshake (NEVER_READ: the job
+alert emails' links, alerts.py, are only shown to you).
 
   python -m nuauto.postings <url> [--browser]    what it reads from one posting: how, how much, the first lines
 """
@@ -35,6 +36,11 @@ CLOSED = re.compile(r"no longer (available|accepting|open|active|posted)|"
                     r"(position|job|posting|requisition|opening) (has been|is|was) (filled|closed|removed|expired)|"
                     r"this (job|position|posting|requisition|opening) (has )?(expired|closed|been (removed|filled))|"
                     r"\bjob (not found|closed|expired)\b|page (you('re| are) looking for|not found)", re.I)
+
+
+# Sites NUauto never reads (your call, 2026-12-16): LinkedIn's terms forbid automated reading, Handshake is behind your
+# school login. Their links (from your job alert emails, alerts.py) are only shown to you.
+NEVER_READ = ("linkedin.com", "lnkd.in", "joinhandshake.com")
 
 
 class Unreadable(Exception):
@@ -331,10 +337,18 @@ def allowed_host(host):
     return _PUBLIC[host]
 
 
+def never_read(host):
+    """Whether a host is one NUauto never reads (NEVER_READ, and its subdomains)."""
+    h = (host or "").lower().rstrip(".")
+    return any(h == d or h.endswith("." + d) for d in NEVER_READ)
+
+
 def check_url(url):
     u = urlparse(url)
     if u.scheme not in ("http", "https"):
         raise Unreadable(f"not a web link ({u.scheme or 'no scheme'})")
+    if never_read(u.hostname):
+        raise Unreadable(f"{u.hostname}: NUauto never opens LinkedIn or Handshake pages")
     if not allowed_host(u.hostname):
         raise Unreadable(f"{u.hostname or 'no host'} is not a public address")
 
@@ -352,13 +366,16 @@ class Client:
         self.spacing, self.last, self.cache = spacing, {}, {}
         self.opener = urllib.request.build_opener(_SafeRedirect)
 
-    def get(self, url, accept):
+    def get(self, url, accept, data=None):
         check_url(url)
         h = urlparse(url).hostname
         wait = self.last.get(h, 0) + self.spacing - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.8"})
+        headers = {"User-Agent": UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.8"}
+        if data is not None:  # (post_json)
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers)
         try:
             with self.opener.open(req, timeout=TIMEOUT) as r:
                 charset = r.headers.get_content_charset() or "utf-8"
@@ -379,6 +396,14 @@ class Client:
 
     def text(self, url):
         return self.get(url, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+
+    def post_json(self, url, body):
+        """A job site's search that is a POST of JSON (Workday's and Workable's job lists, alerts.py): the same limits
+        as get; asked once per URL and body."""
+        key = (url, json.dumps(body, sort_keys=True))
+        if key not in self.cache:
+            self.cache[key] = json.loads(self.get(url, "application/json", json.dumps(body).encode()))
+        return self.cache[key]
 
 
 class Browser:
@@ -404,7 +429,8 @@ class Browser:
     def _route(route):
         r = route.request
         u = urlparse(r.url)
-        if r.resource_type in ("image", "media", "font") or (u.scheme in ("http", "https") and not allowed_host(u.hostname)):
+        if r.resource_type in ("image", "media", "font") or (u.scheme in ("http", "https") and (
+                never_read(u.hostname) or not allowed_host(u.hostname))):
             return route.abort()
         return route.continue_()
 

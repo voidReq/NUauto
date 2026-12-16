@@ -179,6 +179,8 @@ EMAIL CODES AND LINKS (2026-10-11, my call; mail.py)
   (the log says from whom, never the code). A message is used once per run.
 - Replies: code, link, or none / ambiguous / refused (an identity provider or Northeastern) / no_email_access (no login,
   expired, Gmail down): for those it asks me to read the email.
+- The same login (2026-12-16, my call) also reads my LinkedIn and Handshake job alert emails for the internship pool
+  (alerts.py, docs/PIPELINE.md): only those senders' mail, code only; the agent never sees it.
 
 NEEDS YOU (2026-10-11, my request)
 - When a session waits for me (its turn ended: a question, the end list) or shows a permission question (a Submit to

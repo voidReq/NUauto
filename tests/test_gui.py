@@ -397,13 +397,19 @@ try:
     assert get("/api/settings")["gmail"] == {"ready": False, "days_left": None}
     was_interns = json.load(open(local_config)).get("internships")
     for bad in ({"on": "yes"}, {"on": True, "term": ""}, {"on": True, "threshold": 0}, {"on": True, "threshold": "x"},
-                {"on": True, "lists": {"nope": ""}}, {"on": True, "lists": {"simplify": "http://plain.example/x"}}):
+                {"on": True, "lists": {"nope": ""}}, {"on": True, "lists": {"simplify": "http://plain.example/x"}},
+                {"on": True, "alerts": "no"}, {"on": True, "lists": {"linkedin": ""}}):
         post("/api/settings", {"internships": bad}, expect=409)
     ii = post("/api/settings", {"internships": {"on": True, "term": " Summer  2028 ", "threshold": "62",
                                                 "lists": {"simplify": "https://raw.example.com/S2028/listings.json", "vansh": ""}}})["internships"]
     assert ii["on"] and ii["term"] == "Summer 2028" and ii["threshold"] == 62 and ii["lists"]["vansh"] == ""
     assert ii["names"]["zshah"] == "zshah101's list" and ii["lists"]["zshah"].endswith("/data/jobs.json")  # the third list's default
     assert get("/api/state")["internships"]["term"] == "Summer 2028"                  # this process took it at once
+    # job alert emails (alerts.py): on unless turned off; the demo has no Gmail login; not a list with an address
+    assert ii["alerts"] is True and ii["gmail"] is False and "linkedin" not in ii["names"]
+    assert post("/api/settings", {"internships": {"on": True, "alerts": False}})["internships"]["alerts"] is False
+    assert json.load(open(local_config))["internships"]["alerts"] is False
+    assert post("/api/settings", {"internships": {"on": True, "alerts": True}})["internships"]["alerts"] is True
     assert post("/api/settings", {"internships": {"on": True, "threshold": ""}})["internships"]["threshold"] is None
     assert post("/api/settings", {"internships": {"on": False}})["internships"]["on"] is False
     assert json.load(open(local_config))["internships"] is False

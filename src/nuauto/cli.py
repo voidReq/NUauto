@@ -9,6 +9,7 @@
   nuauto login           log in to NUworks by hand (and copies the session to the homelab, if any)
   nuauto login google    fresh Google Sheets login (needed every 7 days; Discord reminds you); renews the Gmail one too
   nuauto login gmail     read-only Gmail login, so the assistant can read the codes and links job sites email you
+                         (and the internship update your LinkedIn / Handshake job alert emails)
   nuauto assist          company-site applications: list rows / `<row>` starts the agent (asks before Submit)
   nuauto test            run all offline tests (no network, no sheet, no browser)
   nuauto doctor          health check of this machine (and the homelab + Mark-done page, if any; read-only)
@@ -16,8 +17,8 @@
 
 Tools (each module's own command line; `nuauto <tool>` with no arguments shows its help):
   nuauto jobs ...        job pool steps (list, triage-export, details, pool, suggest N, stats...)
-  nuauto intern ...      Summer 2027 internships from Simplify's and vanshb03's lists (update, approve, rate, stats, pool,
-                         fetch <url>)
+  nuauto intern ...      Summer 2027 internships from Simplify's, vanshb03's and zshah101's lists and your job alert
+                         emails (update, approve, rate, stats, pool, fetch <url>, alerts [days])
   nuauto accounts ...    the logins the assistant made on job sites (list; export: Bitwarden's import file)
   nuauto workday [<text>] your statuses on each company's Workday (read-only); offers to mark rejections Rejected
   nuauto review ...      NUauto's page on the homelab: pair a phone, list / unpair devices, demo (docs/REMOTE.md)

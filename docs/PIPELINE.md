@@ -122,7 +122,8 @@ A second pool for jobs that are not on NUworks, from three public lists: Simplif
 lists (github.com/SimplifyJobs/Summer2027-Internships and github.com/vanshb03/Summer2027-Internships, dev branch,
 .github/scripts/listings.json; same file format), and (2026-12-13, my request: more security roles) zshah101's automated
 list (github.com/zshah101/Automated-List-Of-Summer-2027-and-Fall-2026-Tech-Internships, main branch, data/jobs.json; MIT
-license; its code reads each company's own job board several times a day; its own format, see Lists below).
+license; its code reads each company's own job board several times a day; its own format, see Lists below). Also
+(2026-12-16) the internships your LinkedIn and Handshake job alert emails list: Job alert emails below.
 On when local_config.json has "internships" (an object; {} = intern.DEFAULTS): "term" "Summer 2027"; "lists"
 {"simplify": url, "vansh": url, "zshah": url} ("" = not read; a key left out = the default address); "fetch_per_run" 300 postings read by plain requests;
 "browser_per_run" 40 by the hidden browser; "score_per_run" 120 scored; "threshold" (None = the co-ops' bar). Set in
@@ -137,7 +138,8 @@ zshah101's has no such part and stays as it is); off saves false.
   list whose address says the term's year; zshah101's: the cycle(s) the posting itself names, "Not stated" = none, never
   guessed: its own audit found the guess wrong every time it could check). One its list closes (or drops) stays, marked
   inactive; an approved one that closes is named in the next morning message (intern.closed_notice). Ids: "s..."
-  Simplify's, "sv..." vanshb03's, "sz..." zshah101's (20 hex digits of its id's SHA-1: its ids hold the posting's path).
+  Simplify's, "sv..." vanshb03's, "sz..." zshah101's (20 hex digits of its id's SHA-1: its ids hold the posting's path),
+  "sl..." / "sh..." your LinkedIn / Handshake alerts (the job's id there).
 - zshah101's format (intern.as_listings / from_zshah): an object, its job id -> job, turned into listings like the
   others': company, title, url, is_open -> active (only if it saw the job on the company's job site within 30 days of
   its newest sighting, intern.seen_lately: it keeps a job open while it can't read that site in full; 2026-12-13, found
@@ -147,6 +149,30 @@ zshah101's has no such part and stays as it is); off saves false.
   "Security"), no degrees (open). Its places are read as "City, ST" (intern.place: "Seattle, Washington, USA",
   "USA, CA, Santa Clara", Workday's "US-IA-CEDAR RAPIDS-131 ~ ...", "Atlanta GA", "New York City"; one it can't read
   stays as written), so states, same_place and your home state work as for the others.
+- Job alert emails (alerts.py; 2026-12-16, my call: NUauto's read-only Gmail login may read them; Handshake's reach that
+  Gmail by a forward from my school address, which I set up): LinkedIn's saved-search alerts (jobalerts-noreply@
+  linkedin.com) and Handshake's (from joinhandshake.com, or a forward of one: "FW:" / "Fwd:" with Handshake's links;
+  Outlook's Safe Links unwrapped). Each internship update reads the new ones (Gmail's search alerts.QUERY, the last 14
+  days, each message once; Handshake's other mail, an application or a message, never) and keeps each job's title,
+  company, place and link, nothing else (data/intern/alerts.json). Read from LinkedIn's plain text ("View job:" lines),
+  else the HTML's job cards (a job's link, then its lines up to the next link), else the plain text's. Kept: internships
+  for the term ("intern" / "internship" / "summer" in the title, no other season or year; a co-op without "intern" is
+  not one). No season named: kept, and the pool flags it from the posting's text ("the posting says Fall 2026: check the
+  term", "the season isn't stated: check it's Summer 2027"; intern.season_flag). Each one is then looked up on the
+  company's own job site (alerts.find; 40 per run, newest first; one not found is tried once a day for 7 days): its job
+  boards in zshah101's registry (its repo's data/companies.json, ~5,700 companies, downloaded at most once a day when it
+  changed: data/intern/companies.json; the same name first, up to 3), else a Greenhouse / Lever / Ashby board named after
+  the company; the board's public job list (Workday and Workable: a JSON search by POST; SmartRecruiters and Oracle:
+  searched; the rest whole), then the posting with the same title (season and year aside), else one a word longer or
+  shorter when it is the only such title there, in a place that could be the alert's (a wrong posting would be scored
+  as the alert's job; a missing one only shows as its link). Found: the listing's link is the company's posting, read
+  and scored like a list's job. Not found: the alert's own link, which NUauto never opens (postings.never_read:
+  LinkedIn, lnkd.in, Handshake; in plain requests, redirects and the hidden browser), so Review shows it unread at once
+  ("only in your LinkedIn alerts (not found on the company's own site): open it to judge"). A job is open while an
+  alert listed it in the last 30 days. In the dedupe order after the lists. Off: Settings > Jobs > Summer internships >
+  Job alert emails (local_config "internships" "alerts" false); without a Gmail login it does nothing (jobs kept still
+  count). `nuauto intern alerts [days]` shows what the emails list, read now (nothing saved). Not seen for real yet: no
+  alert email had arrived when it was built; LinkedIn's layout is from public examples, Handshake's is unchecked.
 - Short links (2026-10-26, my request): vanshb03's list gives go.vansh.nyc/<code> links, not the posting's. Each update
   asks where each new one leads (intern.real_links: its redirect only, the posting is not opened; 0.2 s apart; public
   addresses only; 5 failures in a row and the rest wait for the next run) and the listing keeps the posting's own link
@@ -156,7 +182,7 @@ zshah101's has no such part and stays as it is); off saves false.
   (intern.real_url: Review leaves it out, closed_notice finds it), and the assistant opens and holds the real job site
   (assist.other_target), so several such rows run side by side. The sheet's cells are never rewritten.
 - Dedupe (intern.mark_dupes): the same job on several lists is kept once: the listing seen first (the same day: the
-  earlier list in intern.LISTS, Simplify's, vanshb03's, zshah101's) stays, the other gets dup_of and is left out of everything. Once a duplicate, always. The same job =
+  earlier source in intern.SOURCES: Simplify's, vanshb03's, zshah101's, then your alerts) stays, the other gets dup_of and is left out of everything. Once a duplicate, always. The same job =
   the same posting link (no www / case / tracking / trailing /apply / locale; UltiPro's opportunityId and Taleo's rid
   stay: they name the job), or the same company and job number in the link on another host (Workday's: the requisition
   the link ends with, "..._JR115742-1" = jr115742 on each of a company's boards and hosts, never the ZIP code in the
@@ -201,8 +227,9 @@ zshah101's has no such part and stays as it is); off saves false.
   rating keeps the job out of Review, or marks it, as its own would. Approve = an Approved row in the Other jobs tab (Notes "<term> internship (<list>);
   match ..."), so no weekly or total cap; Undo = that row back to Proposed. Apply: `nuauto assist other <row>`.
 - Data: data/intern/ (listings, source, links, triage, details/, failed, scores, categories, category_sets, pool, unread,
-  scans). No message per run: the morning message counts the last day's new pool internships, with the best one.
-- `nuauto intern fetch <url> [--browser]` reads one posting now (nothing saved); `intern stats` shows each step.
+  scans; alerts, companies). No message per run: the morning message counts the last day's new pool internships, with the best one.
+- `nuauto intern fetch <url> [--browser]` reads one posting now (nothing saved); `intern stats` shows each step (and
+  each alert source: open, on a list too, not found on the company's own site).
 
 INSIGHTS (insights.py; `nuauto insights`, the GUI's Insights): read-only pay, places and kinds of work for the pool and
 for sent rows (or one status of them), narrowed by tags (Massachusetts, a kind of work, your tags), co-ops and

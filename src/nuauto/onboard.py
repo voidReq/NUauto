@@ -893,9 +893,11 @@ def internships_info():
     raw = local_config().get("internships")
     cfg = raw if isinstance(raw, dict) else {}
     lists = {**intern.DEFAULTS["lists"], **(cfg["lists"] if isinstance(cfg.get("lists"), dict) else {})}
+    from nuauto import mail
     return {"on": isinstance(raw, dict) or raw is True, "term": cfg.get("term") or intern.DEFAULTS["term"],
             "threshold": cfg.get("threshold"), "lists": lists, "names": dict(intern.NAMES),
-            "default_lists": dict(intern.DEFAULTS["lists"]), "co_op_bar": jobs.PREFS["threshold"]}
+            "default_lists": dict(intern.DEFAULTS["lists"]), "co_op_bar": jobs.PREFS["threshold"],
+            "alerts": cfg.get("alerts", True) is not False, "gmail": mail.ready()}
 
 
 def homelab_setup():
