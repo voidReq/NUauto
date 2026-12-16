@@ -697,6 +697,23 @@ assert intern.citizens_only({"a": {"sponsorship": "Other"}, "b": {"sponsorship":
 jobs.save("ratings.json", {ID(9): {"label": 1, "date": "2026-10-01"}})  # rated yes: kept below the bar
 pool = intern.build_pool()
 assert {r["id"] for r in pool} == {ID(6), ID(9)} and "kept: rated yes" in {r["id"]: r for r in pool}[ID(9)]["flags"]
+# (2026-12-16) the GUI keeps the pool while data/ and the settings stay the same (pool_for's key): Review's list is made
+# again on every sheet change, the pool (2-3 s) only when its key changes; each caller gets its own copies
+real_build, built = intern.build_pool, []
+intern.build_pool = lambda details=None, today=None: built.append(1) or real_build(details=details, today=today)
+try:
+    _, p1 = intern.pool_for(("k", 1))
+    p1[0]["flags"].append("changed by a caller")
+    p1[0]["taste"] = 0.5
+    _, p2 = intern.pool_for(("k", 1))
+    assert len(built) == 1 and "changed by a caller" not in p2[0]["flags"] and "taste" not in p2[0]   # kept, untouched
+    assert [r["id"] for r in p2] == [r["id"] for r in pool]
+    intern.pool_for(("k", 2))
+    intern.pool_for()
+    assert len(built) == 3                                                    # a new key, or none: built again
+finally:
+    intern.build_pool = real_build
+    intern._POOL.clear()
 assert "for students a year further along (in text)" in {r["id"]: r for r in pool}[ID(9)]["flags"]
 jobs.save("ratings.json", {})
 ok_, thr, flags = intern.entry_rules(listings[ID(8)], {"description": "x", "qualifications": ""}, {"year_req": "ok"}, "other")

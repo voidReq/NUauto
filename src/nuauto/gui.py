@@ -230,7 +230,7 @@ class App:
         self.other_try_at, self.other_reading = 0, False
         self.other_gen = 0         # +1 on each change NUauto makes to the tab: a read begun before it is not kept
         self.sheet_version = 0     # +1 each time a read finds either tab changed: the open screen reloads its lists then
-        self.seen_assistants = None  # the assistant sessions state() last saw (one ending may have changed its row)
+        self.seen_assistants = None  # the assistant sessions state() last saw: (shown, holding a slot) (one ending may have changed its row)
         self.last_request = now()
         self.stopping = False
         self.window_kind = "none"  # "mac" / "gtk" (NUauto's own window), "app" / "tab" (a browser), "none"
@@ -712,16 +712,13 @@ def state():
     sheet_id = cfg.get("sheet_id") or ""
     task = APP.task
     from nuauto import intern
-    # which assistant sessions run now and what they want (the open screens reload their lists when this changes)
+    # which assistant sessions run now and what they want (the open screens redraw their lists when this changes)
+    here, there = assistants()["sessions"], homelab_assistants()
     sessions = (",".join(f"{s.get('tab')}-{s.get('row')}:{s.get('slot')}:{(s.get('attention') or {}).get('kind', '')}"
-                         for s in assistants()["sessions"])
+                         for s in here)
                 + "|" + ",".join(f"{s.get('tab')}-{s.get('row')}:{(s.get('attention') or {}).get('kind', '')}"
-                                 for s in homelab_assistants()))
-    if sessions != APP.seen_assistants:  # one that ended may have changed its row: the lists read the sheet again
-        if APP.seen_assistants is not None:
-            other_changed()
-            APP.refresh_soon()
-        APP.seen_assistants = sessions
+                                 for s in there))
+    sessions_ended(here, there)
     return {
         "demo": config.DEMO, "view": VIEW, "version": __import__("nuauto").__version__,
         # which machine this page runs on: "laptop" (nuauto gui) or "homelab" (its app, serve_remote), and what only the
@@ -747,6 +744,46 @@ def state():
         "sheet_url": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id and not config.DEMO else None,
         "task": task.view(task.total()) if task else None,
     }
+
+
+def sessions_ended(here, there):
+    """An assistant session that ended may have changed its row (its launcher writes it as it closes): both tabs are read
+    again then, in the background, and sheet_version moves if either changed (the open screen reloads its lists). Only
+    then: a session that starts or waits for you changes no row (2026-12-16: every such change re-read the sheet and
+    reloaded both lists, which made starting a session lag). A session leaves the lists a moment before its launcher
+    writes the row (the End menu's answer, "answered"), so a second read follows a few seconds later; and once more when
+    it lets its slot go."""
+    from nuauto import assist
+    shown = {f"here:{s.get('tab')}-{s.get('row')}" for s in here} | {f"homelab:{s.get('tab')}-{s.get('row')}" for s in there}
+    held = {f"here:{s.get('tab')}-{s.get('row')}" for s in assist.sessions()} | (
+        {f"homelab:{k}" for k in _homelab["running"]} if config.REMOTE_ASSIST and _homelab.get("running") is not None
+        else {k for k in shown if k.startswith("homelab:")})
+    seen, APP.seen_assistants = APP.seen_assistants, (shown, held)
+    if seen is None:
+        return
+    left = seen[0] - shown
+    if left or seen[1] - held:
+        reread_sheet()
+    if left:
+        reread_sheet(REREAD_AFTER)
+
+
+REREAD_AFTER = 5  # seconds: a session's launcher writes its row a moment after the session leaves the lists
+
+
+def reread_sheet(delay=0):
+    """Both tabs read again in the background (after delay s), even past a read already under way (it may have begun
+    before the change)."""
+    def read():
+        other_changed()
+        try:
+            other_rows()
+        except Exception:  # (can't be read now: the next screen load says why)
+            pass
+        APP.refresh_rows(force=True)
+    t = threading.Timer(delay, read)
+    t.daemon = True
+    t.start()
 
 
 _commit = {"at": 0.0, "sha": None}
@@ -915,7 +952,7 @@ def review_lists(mode, source="nuworks", quick=False):
         started = now()
         ratings = jobs.load("ratings.json", {})
         if source == "intern":
-            todo, urgent = intern.review_queue(mode, ratings, other, rows)
+            todo, urgent = intern.review_queue(mode, ratings, other, rows, pool_key=key[:2])  # (data/, settings, today)
             details = {r["id"]: intern.details_for(r) for r in todo}
         else:
             details = jobs.load_details()
@@ -1494,27 +1531,45 @@ def company():
     rows = need_rows()
     agent, other, site, retry = company_rows(rows, facts=True)
     a = assistants()
-    # the homelab's queue: its own on its page; the laptop's app shows the homelab's (through the link) on each row
-    return {"agent": agent, "other": other, "site": site, "retry": retry, **a,
-            "queue": queue_info() if REMOTE else _homelab.get("queue") if a["linked"] and config.REMOTE_ASSIST else None}
+    return {"agent": agent, "other": other, "site": site, "retry": retry, **a, "queue": queue_for(a)}
 
 
 QUEUE_FOR = 20  # seconds the homelab's queue (two sheet reads) is reused between Company sites loads
-_queue = {"at": 0.0, "data": None}
+_queue = {"at": 0.0, "data": None, "busy": False}
 
 
-def queue_info(fresh=False):
+def queue_info(fresh=False, wait=True):
     """(homelab) The queue's view of each company-site row (review.queue_view): its group, what it waits for, whether
-    you can start it now; None if it can't be read now."""
+    you can start it now; None if it can't be read now. wait=False (the laptop's frequent reads, /api/assistants): an
+    old view comes at once and a new one is read behind it (the first is always waited for)."""
     if not config.REMOTE_ASSIST:
         return None
     if fresh or not _queue["data"] or now() - _queue["at"] > QUEUE_FOR:
         from nuauto import review
+        if not wait and not fresh and _queue["data"]:
+            if not _queue["busy"]:
+                _queue["busy"] = True
+
+                def read():
+                    try:
+                        _queue["data"], _queue["at"] = review.queue_view(), now()
+                    except Exception:  # can't be read now: tried again in a few seconds
+                        _queue["at"] = now() - QUEUE_FOR + 5
+                    finally:
+                        _queue["busy"] = False
+                threading.Thread(target=read, daemon=True).start()
+            return _queue["data"]
         try:
             _queue["data"], _queue["at"] = review.queue_view(), now()
         except Exception as e:  # e.g. the sheet can't be read: the rows still show, without the queue's part
             return {"error": f"The queue can't be read now ({type(e).__name__})."}
     return _queue["data"]
+
+
+def queue_for(a, wait=True):
+    """The homelab's queue for the lists: its own on its page; the laptop's app shows the homelab's (read through the
+    link) on each row; None otherwise. a: assistants()."""
+    return queue_info(wait=wait) if REMOTE else _homelab.get("queue") if a["linked"] and config.REMOTE_ASSIST else None
 
 
 def remote_assist_start(args):
@@ -1594,10 +1649,38 @@ def assistants():
     from nuauto import assist
     from nuauto import link
     # one whose "Did it go through?" you answered is closing (its sheet write, its cleanup): not listed, though it still
-    # holds its slot a few seconds
-    live = [s for s in assist.sessions() if (s.get("attention") or {}).get("kind") != "answered"]
+    # holds its slot a few seconds; so is one you just ended from its screen (closing_hide)
+    live = [s for s in assist.sessions() if (s.get("attention") or {}).get("kind") != "answered" and not is_closing(s)]
     return {"sessions": live, "slots": assist.slots(), "homelab": homelab_assistants(),
             "homelab_review": homelab_review(), "linked": not REMOTE and link.linked()}  # linked: Start on the homelab
+
+
+def assistants_get():
+    """/api/assistants: the assistant sessions and the homelab's queue alone, cheap (no sheet read): the Apply screen
+    redraws its rows' buttons from it when only a session changed; the laptop's app reads the homelab's through the link
+    (homelab_read: also its running task, its code, and every session holding a slot, the closing ones too)."""
+    from nuauto import assist
+    a = assistants()
+    task = APP.task
+    return {**a, "queue": queue_for(a, wait=False), "task": task.view(task.total()) if task else None,
+            "commit": code_commit(), "running": [f"{s.get('tab')}-{s.get('row')}" for s in assist.sessions()]}
+
+
+CLOSING_FOR = 20  # seconds a session ended from its screen stays out of the lists while it closes (it then lets its slot go)
+_closing = {}     # its run folder -> until when
+
+
+def closing_hide(run):
+    """You ended this session from its screen (End, or the end question): the lists leave it out at once, not when it
+    has closed a few seconds later."""
+    if run:
+        _closing[run] = now() + CLOSING_FOR
+        for k in [k for k, t in _closing.items() if t < now()]:
+            _closing.pop(k, None)
+
+
+def is_closing(s):
+    return _closing.get(s.get("run") or "", 0) > now()
 
 
 def homelab_review():
@@ -1611,10 +1694,11 @@ def homelab_review():
 
 
 HOMELAB_EVERY = 60  # seconds between reads of the homelab's sessions over ssh (in the background)
-LINK_EVERY = 20     # the same through the app's link (sessions, queue, its running task: one cheap request each)
+LINK_EVERY = 20     # the same through the app's link (sessions, queue, its running task: one cheap request, /api/assistants)
 SOON_EVERY, SOON_FOR = 3, 45  # after a start or an answer there: every 3 s for 45 s (a new session takes a few seconds to show)
+LINK_SOON = 1       # the same through the link: every second (its request is cheap)
 _homelab = {"at": 0.0, "sessions": [], "busy": False, "queue": None, "task": None, "commit": None, "error": None,
-            "soon_until": 0.0}
+            "soon_until": 0.0, "running": None}
 
 
 def homelab_assistants():
@@ -1624,11 +1708,13 @@ def homelab_assistants():
     if VIEW or config.DEMO and not config.DEMO_LINK or not config.REMOTE_APP or config.IS_SERVER:
         return []
     from nuauto import link
-    every = SOON_EVERY if time.time() < _homelab["soon_until"] else LINK_EVERY if link.linked() else HOMELAB_EVERY
+    linked = link.linked()
+    soon = time.time() < _homelab["soon_until"]
+    every = (LINK_SOON if linked else SOON_EVERY) if soon else LINK_EVERY if linked else HOMELAB_EVERY
     if time.time() - _homelab["at"] > every and not _homelab["busy"]:
         _homelab["busy"] = True
         threading.Thread(target=homelab_read, daemon=True).start()
-    return _homelab["sessions"] if config.REMOTE_ASSIST else []
+    return [s for s in _homelab["sessions"] if not is_closing(s)] if config.REMOTE_ASSIST else []
 
 
 def homelab_read():
@@ -1636,14 +1722,23 @@ def homelab_read():
     try:
         if link.linked():
             try:
-                co = link.call("GET", "/api/company")
+                try:  # one cheap request (no sheet read there)
+                    r = link.call("GET", "/api/assistants")
+                    _homelab.update(sessions=r.get("sessions") or [], queue=r.get("queue"), task=r.get("task"),
+                                    commit=r.get("commit"), running=r.get("running"), error=None)
+                    return
+                except link.NoLink as e:
+                    if str(e) != "not found on the homelab":
+                        raise
+                co = link.call("GET", "/api/company")  # (a homelab still on older code)
                 st = link.call("GET", "/api/state")
                 _homelab.update(sessions=co.get("sessions") or [], queue=co.get("queue"), task=st.get("task"),
-                                commit=st.get("commit"), error=None)
+                                commit=st.get("commit"), running=None, error=None)
                 return
             except link.NoLink as e:  # unreachable a moment, or unpaired: what ssh still says
-                _homelab.update(queue=None, task=None, error=str(e))
+                _homelab.update(queue=None, task=None, running=None, error=str(e))
         from nuauto import remote
+        _homelab["running"] = None
         _homelab["sessions"] = remote.homelab_sessions() if config.REMOTE_ASSIST and config.HAS_SERVER and not config.DEMO else []
     finally:
         _homelab["at"], _homelab["busy"] = time.time(), False
@@ -1842,7 +1937,7 @@ def jobs_tab(tab="nuworks", order="default", recheck=False):
                          "proposed", "closed", "rest")}
     a = assistants()
     out = {"tab": tab, "name": manage.TABS[tab], "busy": running("apply", "nuworks_side"), **a, "sheet_version": version,
-           "queue": queue_info() if REMOTE else _homelab.get("queue") if a["linked"] and config.REMOTE_ASSIST else None}
+           "queue": queue_for(a)}
     later = {"Applied": "applied", "Interview": "interview", "Interview 2": "interview2", "Accepted": "accepted", "Rejected": "rejected",
              "Proposed": "proposed", "Failed": "closed"}
     if other:
@@ -2597,9 +2692,21 @@ def assistant_post(body):
     if not s or ("key" in body and body["key"] != review.key(s)):  # (key: the page's session; its slot may hold the next)
         raise Refused("That session has ended.")
     r = review.act(s, body, device_name())
-    if body.get("do") in ("drop", "free") and r.get("closing"):  # End: drop it / free-response changed its row: read it again
-        _queue["at"] = 0
-        other_changed() if s["state"].get("tab") == "other" else APP.refresh_rows(force=True)
+    if r.get("closing"):  # ending: out of the lists now (it closes in a few seconds)
+        closing_hide(s["info"].get("run"))
+    if body.get("do") in ("drop", "free") and r.get("closing"):  # End: drop it / free-response changed its row: read it
+        _queue["at"] = 0                                          # again (behind: the answer doesn't wait for Google)
+        other_changed() if s["state"].get("tab") == "other" else APP.refresh_after_row()
+    return r
+
+
+def homelab_assistant_post(body):
+    """(laptop) A tap on one of the homelab's sessions' screens, through the link. Ending it: out of the lists here now."""
+    homelab_soon()
+    ended = next((s for s in _homelab["sessions"] if s.get("slot") == body.get("slot")), None)
+    r = homelab("POST", "/api/assistant", body)
+    if isinstance(r, dict) and r.get("closing") and ended:
+        closing_hide(ended.get("run"))
     return r
 
 
@@ -2722,6 +2829,7 @@ GET_ROUTES = {
     "/api/jobs/text": lambda q: job_texts("other" if q.get("tab") == "other" else "nuworks"),
     "/api/insights": lambda q: insights_get(q.get("source", "nuworks"), q.get("set", "pool"), q.get("only", "")),
     "/api/company": lambda q: company(),
+    "/api/assistants": lambda q: assistants_get(),
     "/api/task": lambda q: {"task": APP.task.view(int(q.get("after", 0) or 0)) if APP.task else None},
     "/api/answers": lambda q: answers_get(q.get("bank", "nuworks")),
     "/api/other": lambda q: other_list(),
@@ -2749,7 +2857,7 @@ POST_ROUTES = {
     "/api/setup": setup_post,
     "/api/assistant": assistant_post,
     # (laptop) the homelab's page through the link: a tap on one of its sessions' screens, its run's question and Stop
-    "/api/homelab/assistant": lambda body: (homelab_soon(), homelab("POST", "/api/assistant", body))[1],
+    "/api/homelab/assistant": homelab_assistant_post,
     "/api/homelab/answer": lambda body: homelab("POST", "/api/answer", body),
     "/api/homelab/stop": lambda body: homelab("POST", "/api/stop", body),
     "/api/homelab": homelab_post,
