@@ -109,9 +109,9 @@ NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
   submit one).
 - On the homelab's page, Apply shows each company-site row's place in it (review.queue_view, read again every 20 s
   at most): "starts next by itself", "ready to start" (Start now), or what it waits for (a slot, its job site, the
-  weekly cap; check first: a Submit approved, outcome not given; marked: do it on the laptop); the internships tab's
-  "Sort: the queue's order" (the default there); and Apply > Assistants' line with what starts by itself, its hours,
-  the free slots and the NUworks applications left.
+  weekly cap; check first: a Submit approved, outcome not given; marked: do it on the laptop, or a SmartRecruiters job);
+  the internships tab's "Sort: the queue's order" (the default there); and Apply > Assistants' line with what starts by
+  itself, its hours, the free slots and the NUworks applications left.
 - A row that has had a session (started by the queue or by you) never starts again by itself (local/assist_auto.json):
   if it ended without "Applied", it waits for you: Start now on its row in Apply, or `nuauto assist start other 12`.
 - Not applying (closed, a duplicate, a bad location): Drop (pick the reason). The row becomes Failed with "Dropped
@@ -124,7 +124,11 @@ NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
 - Some sites refuse an automated browser (they show it a sign-in page with no way to register). End such a session
   with "End: do it on the laptop" (or "No: do it on the laptop" at "Did it go through?"): no question after, and the
   row's Notes get "DO ON THE LAPTOP..." (assist.LAPTOP_MARK, at the end): the homelab never starts it again, and the
-  laptop's GUI shows "do it on the laptop" on it (start the assistant there, or apply yourself). NUauto never disguises
+  laptop's GUI shows "do it on the laptop" on it (start the assistant there, or apply yourself). SmartRecruiters jobs
+  (2026-12-16, my request: captchas on every application) are the laptop's by themselves (assist.LAPTOP_SITES): a row
+  whose link is there never starts here (not even Start now: "a SmartRecruiters job: do it on the laptop", in the "Do it
+  on the laptop" group), and a session whose browser reaches a SmartRecruiters page ends by itself, its row marked the
+  same way, with no question after (docs/ASSIST.md, THE END). NUauto never disguises
   its browser to get past such a site.
 - (2026-11-06, my request) An application that wants answers in my own words: "End: requires free-response" (or "No:
   it wants free-response answers" at "Did it go through?"; f in a terminal): no question after, the row's Notes get

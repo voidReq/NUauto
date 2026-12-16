@@ -626,12 +626,12 @@ def act(s, body, by):
 GROUPS = (("running", "Working on it now", ""), ("next", "Starts next by itself", ""),
           ("ready", "Ready: start it yourself", ""), ("wait", "Waiting", "a slot, its job site or the weekly cap"),
           ("check", "Check first", "a Submit was approved and nobody said whether it went through"),
-          ("laptop", "Do it on the laptop", "the homelab's browser was refused there"))
+          ("laptop", "Do it on the laptop", "the homelab's browser was refused there, or a SmartRecruiters job (captchas)"))
 
 
 def queue_state(c, inputs, by_itself, here, tabs):
     """(group, what to say, whether you can start it now) for one queue row: judged on its own (a free slot, its job site
-    free, the caps, its records, the laptop mark), not behind the rows ahead of it."""
+    free, the caps, its records, the laptop mark or a job site left to the laptop), not behind the rows ahead of it."""
     from nuauto import remote
     key = (c["tab"], c["row"])
     why = remote.can_start(c, inputs)
@@ -646,7 +646,7 @@ def queue_state(c, inputs, by_itself, here, tabs):
         return "ready", ("had a session already: start it yourself" if first and first.startswith("had a session")
                          else "by hand on NUworks: start it yourself" if first == remote.HAND_WHY
                          else "company site still owed: start it yourself" if first == remote.SITE_WHY else "ready to start"), True
-    return ("laptop" if why == remote.LAPTOP_WHY else "check" if why == remote.OUTCOME_UNKNOWN else "wait"), why, False
+    return ("laptop" if remote.laptop_why(why) else "check" if why == remote.OUTCOME_UNKNOWN else "wait"), why, False
 
 
 def queue_view():

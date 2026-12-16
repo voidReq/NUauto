@@ -142,6 +142,9 @@ try:
     assert q["free"] == 0 and q["auto"] == ["other"] and len(co["sessions"]) == 3
     groups = {v["group"] for v in q["rows"].values()}
     assert {"running", "wait", "check", "laptop"} <= groups, groups
+    from nuauto import remote  # (demo.py's Helix Semiconductor is on SmartRecruiters: left to the laptop, not even Start now)
+    sr = [v for v in q["rows"].values() if v["text"] == remote.laptop_site_why("SmartRecruiters")]
+    assert len(sr) == 1 and sr[0]["group"] == "laptop" and sr[0]["start"] is False, q["rows"]
     waiting = next(k for k, v in q["rows"].items() if v["group"] == "wait")
     tab, row = waiting.split("-")
     r = post("/api/action", {"kind": "assist", "args": {"row": int(row), "tab": "other" if tab == "other" else ""}}, expect=409)

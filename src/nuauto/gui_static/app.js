@@ -1869,9 +1869,11 @@ function assistantStart(d, r, tab, testid, args) {
 }
 
 function assistantStartLaptop(d, r, tab, testid, args) {
-  // the homelab's browser was refused there (on the homelab's own page the queue's chip says so)
+  // the homelab's browser was refused there, or its job site has captchas (on the homelab's own page the queue's chip says so)
   if (r.on_laptop && !onHomelab() && !(d.homelab || []).find((s) => s.tab === tab && s.row === r.row)) {
-    return el("span", { class: "row" }, el("span", { class: "chip warn", testid: `${testid}-laptop`, title: "The site showed the homelab's browser a sign-in page with no way in. The homelab won't start it again.",
+    return el("span", { class: "row" }, el("span", { class: "chip warn", testid: `${testid}-laptop`, title: r.laptop_site ?
+      `${r.laptop_site} has captchas on every application: the homelab leaves its jobs to the laptop.` :
+      "The site showed the homelab's browser a sign-in page with no way in. The homelab won't start it again.",
       text: "do it on the laptop" }), assistantStartButton(d, r, tab, testid, args));
   }
   return assistantStartButton(d, r, tab, testid, args);

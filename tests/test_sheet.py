@@ -347,6 +347,12 @@ for status in ("Applied", "Failed", "Proposed"):                                
     ws = laptop_ws(status, "x")
     expect(SheetError, lambda: sheet.mark_on_laptop(ws, 4, "https://x/job"))
     assert ws.calls == [] and ws.values[3][4] == "x", status
+# an Applied row still owing its company site (2026-12-16: a SmartRecruiters page there, assist.leave_for_laptop): marked
+# at the end too, its Notes still starting with SITE_MARK, still Applied
+owed_ = sheet.SITE_MARK + ' (posting: "apply HERE."). Submitted'
+ws = laptop_ws("Applied", owed_)
+sheet.mark_on_laptop(ws, 4, "https://x/job", "SmartRecruiters: captchas on every application")
+assert ws.values[3][4] == f"{owed_} | {assist.LAPTOP_MARK} (SmartRecruiters: captchas on every application)" and ws.values[3][3] == "Applied"
 ws = laptop_ws()
 expect(SheetError, lambda: sheet.mark_on_laptop(ws, 4, "https://x/another-job"))        # the row now holds another job
 expect(SheetError, lambda: sheet.mark_on_laptop(ws, 9, "https://x/job"))                 # no such row (shifted)

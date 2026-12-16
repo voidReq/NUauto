@@ -161,7 +161,8 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  my request; on Company site needed too, 2026-11-17); an internship's from its posting (gui.intern_facts), else
                  "no close date · posted N days ago"; "asks for juniors+" (jobs.year_asked: the class year a posting asks for,
                  when above yours; from NUworks' class levels, the scorer's class_req, an internship's year_req); the queue's
-                 place; "do it on the laptop" when the homelab's browser was refused; "free-response" when its assistant
+                 place; "do it on the laptop" when the homelab's browser was refused or the job is on SmartRecruiters
+                 (with remote_assist: row_view's laptop_site; the chip's tooltip says which); "free-response" when its assistant
                  was ended with End: requires free-response, row_view free_response), what to do next, Open, and More (⋯;
                  on a phone in the row's top right corner). The dropdown (GET /api/job?tab=&url=, read when it opens, open
                  rows stay open across redraws): where, pay, close date; kind of work and your tags (AR/XR...), the class

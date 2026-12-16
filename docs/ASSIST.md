@@ -213,6 +213,17 @@ THE END, AND THE HOMELAB'S APPROVALS
 - A site that refuses the homelab's browser (a fake sign-in page): "End: do it on the laptop" marks the row's Notes
   (assist.LAPTOP_MARK, sheet.mark_on_laptop); the homelab skips it and the GUI shows "do it on the laptop" (2026-10-11;
   no disguising the browser).
+- SmartRecruiters (2026-12-16, my request: "they all have captchas"): the homelab leaves its jobs to the laptop by
+  itself (assist.LAPTOP_SITES, laptop_site: the host or a subdomain of smartrecruiters.com). A row whose start link is
+  there never starts on the homelab, not even with Start now (remote.plan: laptop_site_why); the laptop's GUI shows
+  "do it on the laptop" on it (gui.row_view: on_laptop, laptop_site; only with remote_assist). A homelab session whose
+  browser reaches such a page anyway (a company's careers page leading there) ends by itself: the guard's PostToolUse
+  hook (assist.leave_for_laptop) writes assist.LAPTOP_FILE with the site, answers Claude Code with continue: false (the
+  agent stops at once; its stopReason says why), and starts a process of its own (end_later -> `assist.py end-laptop`,
+  end_main) that types /exit like the End menu (review.end_session, up to 3 tries). The launcher then asks nothing, marks
+  the row (sheet.mark_on_laptop, "(SmartRecruiters: captchas on every application)"; also on an Applied row still owing
+  its company site) and records "laptop" for the queue; Discord says so (assist_discord). Not after a Submit approved in
+  that run, never on a by-hand NUworks row, never on the laptop. The agent can't run end-laptop (not a BASH_COMMANDS).
 - An application that wants answers in my own words (2026-11-06, my request): "End: requires free-response" on the page
   (one End menu with the others), "No: it wants free-response answers" at its end question, or f at the terminal's
   "did you press Submit?": the row's Notes get assist.FREE_MARK at the end (sheet.mark_free_response), the GUI shows a
