@@ -211,7 +211,7 @@ THE END, AND THE HOMELAB'S APPROVALS
   itself (or /exit typed in tmux) still gets "did it go through?" on its page (waits 24 h, then leaves the row as it
   was); the queue never restarts a row whose approved Submit has no outcome.
 - A site that refuses the homelab's browser (a fake sign-in page): "End: do it on the laptop" marks the row's Notes
-  (assist.LAPTOP_MARK, sheet.mark_on_laptop); the homelab skips it and the GUI shows "do it on the laptop" (2026-10-11;
+  (assist.LAPTOP_MARK, sheet.mark_on_laptop); the homelab skips it and the GUI lists it under Do on the laptop (2026-10-11;
   no disguising the browser).
 - An application that wants answers in my own words (2026-11-06, my request): "End: requires free-response" on the page
   (one End menu with the others), "No: it wants free-response answers" at its end question, or f at the terminal's

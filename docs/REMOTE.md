@@ -124,7 +124,7 @@ NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
 - Some sites refuse an automated browser (they show it a sign-in page with no way to register). End such a session
   with "End: do it on the laptop" (or "No: do it on the laptop" at "Did it go through?"): no question after, and the
   row's Notes get "DO ON THE LAPTOP..." (assist.LAPTOP_MARK, at the end): the homelab never starts it again, and the
-  laptop's GUI shows "do it on the laptop" on it (start the assistant there, or apply yourself). NUauto never disguises
+  app lists it under Do on the laptop in its tab of Apply (start the assistant there, or apply yourself). NUauto never disguises
   its browser to get past such a site.
 - (2026-11-06, my request) An application that wants answers in my own words: "End: requires free-response" (or "No:
   it wants free-response answers" at "Did it go through?"; f in a terminal): no question after, the row's Notes get

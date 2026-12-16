@@ -1804,7 +1804,8 @@ def jobs_tab(tab="nuworks", order="default", recheck=False):
     own site: the assistant), manual (only you can finish it on NUworks), owed (submitted on NUworks, the company site
     still wants you; or the NUworks side to send again), applied, proposed, closed (Failed: dropped or failed), rest;
     and the week, why Start can't run, recent runs. other: ready (Approved: the assistant), expired (Approved, but the
-    posting has closed), applied, proposed, closed, rest. Both: the assistant sessions, how many may run, the homelab's queue."""
+    posting has closed), applied, proposed, closed, rest. Both: laptop (rows of agent, manual, owed or ready marked "do
+    it on the laptop", each with was: the section it left), the assistant sessions, how many may run, the homelab's queue."""
     from nuauto import apply
     from nuauto import assist
     from nuauto import intern
@@ -1838,8 +1839,8 @@ def jobs_tab(tab="nuworks", order="default", recheck=False):
     def view(r, **extra):
         more = facts.get(intern.real_url(r.url), {}) if other else {**closing(r), **job_facts(r, data), **on_nuworks(r)}
         return locks(row_view(r, **more, **extra))
-    s = {k: [] for k in ("approved", "agent", "manual", "owed", "ready", "expired", "applied", "interview", "interview2", "accepted", "rejected",
-                         "proposed", "closed", "rest")}
+    s = {k: [] for k in ("approved", "agent", "manual", "owed", "ready", "laptop", "expired", "applied", "interview", "interview2", "accepted",
+                         "rejected", "proposed", "closed", "rest")}
     a = assistants()
     out = {"tab": tab, "name": manage.TABS[tab], "busy": running("apply", "nuworks_side"), **a, "sheet_version": version,
            "queue": queue_info() if REMOTE else _homelab.get("queue") if a["linked"] and config.REMOTE_ASSIST else None}
@@ -1867,6 +1868,9 @@ def jobs_tab(tab="nuworks", order="default", recheck=False):
                 s[later.get(r.status, "rest")].append(view(r))
         out.update(week=run["week"], why_not=run["why_not"], limited=run["limited"], history=run["history"],
                    order=order if known_order(order) else "default", sort=sort_menu())
+    for k in ("agent", "manual", "owed", "ready"):  # rows marked "do it on the laptop" (the homelab's browser was refused
+        s["laptop"] += [{**v, "was": k} for v in s[k] if v["on_laptop"]]  # there): a section of their own, each worked
+        s[k] = [v for v in s[k] if not v["on_laptop"]]                    # as in the one it left (was)
     for k in ("applied", "interview", "interview2", "accepted", "rejected", "closed"):
         s[k].sort(key=lambda x: x["date"] or "", reverse=True)  # newest first
     out["sections"] = s

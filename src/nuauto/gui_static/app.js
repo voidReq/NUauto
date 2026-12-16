@@ -1202,6 +1202,9 @@ const NU_SECTIONS = [
   ["agent", "Company site needed", "These send you to the company's own site. The assistant (Claude) applies there with you, and asks you before anything is submitted."],
   ["manual", "By hand on NUworks", "NUworks wants something only you can give (a cover letter, a transcript, an answer in your words). The assistant can do these with you on NUworks: it drafts the cover letter for you to approve, uploads it and your transcript, and asks you before it submits."],
   ["owed", "Still owed", "Submitted on one side; the other side still needs doing."],
+  ["laptop", "Do on the laptop", () => onHomelab() ?
+    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant in NUauto on your laptop, or apply yourself." :
+    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant here, or apply yourself."],
   ["applied", "Applied", null],
   ["interview", "Interview", null],
   ["interview2", "Interview 2", null],
@@ -1213,6 +1216,9 @@ const NU_SECTIONS = [
 ];
 const OTHER_SECTIONS = [
   ["ready", "Ready to apply", "Apply starts the assistant (Claude) on that job's own site; nothing is submitted without your review."],
+  ["laptop", "Do on the laptop", () => onHomelab() ?
+    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant in NUauto on your laptop, or apply yourself." :
+    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant here, or apply yourself."],
   ["expired", "Closed postings", "Approved, but the posting's closing date has passed: the assistant skips them. Drop one (More) to clear it."],
   ["applied", "Applied", null],
   ["interview", "Interview", null],
@@ -1223,7 +1229,7 @@ const OTHER_SECTIONS = [
   ["closed", "Dropped or failed", null],
   ["rest", "Other rows", null],
 ];
-const TODO = new Set(["approved", "agent", "manual", "owed", "ready"]);  // open unless you fold them; the rest start folded
+const TODO = new Set(["approved", "agent", "manual", "owed", "ready", "laptop"]);  // open unless you fold them; the rest start folded
 const findText = (r) => [r.company, r.title, r.notes, r.host, r.category_label, r.status, r.pay, r.place, r.tag,
   (r.function || []).join(" "), (r.skills || []).join(" "), r.find].join(" ").toLowerCase();
 
@@ -1330,7 +1336,7 @@ screens.apply = async (view) => {
   const todo = (d, keys) => ok(d) ? keys.reduce((n, k) => n + d.sections[k].length, 0) : d ? 0 : null;  // null: not read yet
   function counts() {
     const s = sessions();
-    return { nuworks: todo(data.nuworks, ["approved", "agent", "manual", "owed"]), other: todo(data.other, ["ready"]),
+    return { nuworks: todo(data.nuworks, ["approved", "agent", "manual", "owed", "laptop"]), other: todo(data.other, ["ready", "laptop"]),
       assistants: s.here.length + s.there.length };
   }
 
@@ -1408,7 +1414,7 @@ screens.apply = async (view) => {
       const rows = all.filter(fits);
       found += rows.length;
       if (filtering && !rows.length) return null;
-      return section(d, key, title, note, all.length, key === "approved" ? rows : sortRows(rows, sortOf(tab)), filtering);
+      return section(d, key, title, typeof note === "function" ? note() : note, all.length, key === "approved" ? rows : sortRows(rows, sortOf(tab)), filtering);
     });
     fill(listBox, filtering && !found ? el("div", { class: "card", testid: "apply-nothing" }, el("p", { class: "empty", text: "Nothing in this tab matches." }),
         el("div", { class: "row center" }, el("button", { class: "btn", text: "Clear the search", onclick: () => {
@@ -1430,7 +1436,7 @@ screens.apply = async (view) => {
     box.append(...[el("summary", {}, el("h2", { text: title }), el("span", { class: "count", text: rows.length === total ? String(total) : `${rows.length} of ${total}` })),
       note ? el("p", { class: "small muted", text: note }) : null,
       key === "approved" && rows.length !== total ? el("p", { class: "small muted", testid: "apply-filter-note", text: `Start still goes through all ${total}, in this order.` }) : null,
-      rows.length ? el("ul", { class: "list", testid: key === "approved" ? "approved-list" : `list-${tab}-${key}` }, ...rows.map((r) => jobRow(d, key, r))) :
+      rows.length ? el("ul", { class: "list", testid: key === "approved" ? "approved-list" : `list-${tab}-${key}` }, ...rows.map((r) => jobRow(d, r.was || key, r))) :
         el("p", { class: "empty", text: empty })].filter(Boolean));
     return box;
   }
@@ -1822,19 +1828,10 @@ function assistantsPane({ d, here, there }) {
 // queue's place for the row; its Apply runs where Run on says (the homelab's page: there).
 function assistantStart(d, r, tab, testid, args) {
   // you ended an assistant here with "End: requires free-response": the tag, so you see which jobs need more effort
-  const start = assistantStartLaptop(d, r, tab, testid, args);
+  const start = assistantStartButton(d, r, tab, testid, args);
   return r.free_response ? el("span", { class: "row" }, el("span", { class: "chip accent", testid: `${testid}-free`,
     title: "The application wants answers in your own words (you ended its assistant with End: requires free-response)",
     text: "free-response" }), start) : start;
-}
-
-function assistantStartLaptop(d, r, tab, testid, args) {
-  // the homelab's browser was refused there (on the homelab's own page the queue's chip says so)
-  if (r.on_laptop && !onHomelab() && !(d.homelab || []).find((s) => s.tab === tab && s.row === r.row)) {
-    return el("span", { class: "row" }, el("span", { class: "chip warn", testid: `${testid}-laptop`, title: "The site showed the homelab's browser a sign-in page with no way in. The homelab won't start it again.",
-      text: "do it on the laptop" }), assistantStartButton(d, r, tab, testid, args));
-  }
-  return assistantStartButton(d, r, tab, testid, args);
 }
 
 // Rows started on the homelab whose session doesn't show yet ("tab-row" -> until when): their button stays "Starting…"
@@ -1869,7 +1866,7 @@ function assistantStartButton(d, r, tab, testid, args) {
   }
   // the homelab's queue (its own page, or the laptop's app through the link): this row's place in it
   const q = S.queue && S.queue.rows && (onHomelab() || runOn() === "homelab") ? S.queue.rows[`${tab}-${r.row}`] : null;  // (Run on: here: no queue)
-  const said = q && q.group === "laptop" && r.on_laptop && !onHomelab();  // (the "do it on the laptop" chip says it already)
+  const said = q && q.group === "laptop" && r.on_laptop;  // (its section, Do on the laptop, says it already)
   const chip = q && (q.group === "next" || !q.start) && !said ? el("span", { class: "chip" + (q.group === "next" ? " accent" :
     q.group === "check" || q.group === "laptop" ? " warn" : ""), testid: `${testid}-queue`, text: q.text }) : null;
   // Apply, the same button as a NUworks row's: on the homelab when this is its page, or Run on says the homelab (the

@@ -300,6 +300,10 @@ try:
         page.wait_for_selector("[data-testid$=-homelab-start]")
         assert page.locator("[data-testid=section-nuworks-agent] [data-testid$=-homelab-start]").count() >= 1
         assert page.locator("[data-testid=section-nuworks-agent] [data-testid$=-queue]").count() >= 1   # why it waits there
+        # a row marked "do it on the laptop" (the demo's Fjord Motors): its own section, its Apply as before, no chip saying so again
+        assert page.locator("[data-testid=section-nuworks-agent] li:has-text('Fjord Motors')").count() == 0
+        page.wait_for_selector("[data-testid=section-nuworks-laptop] li:has-text('Fjord Motors') [data-testid$=-homelab-start]")
+        assert page.locator("[data-testid=section-nuworks-laptop] [data-testid$=-queue]").count() == 0
         page.goto(base + "/#/other")
         page.wait_for_selector("[data-testid=section-other-ready]")
         page.wait_for_selector("[data-testid=section-other-ready] [data-testid$=-homelab-start]")

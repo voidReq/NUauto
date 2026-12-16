@@ -502,7 +502,9 @@ try:
         if get("/api/state")["sheet_version"] != version:
             break
         time.sleep(0.1)
-    assert [x["on_laptop"] for x in get("/api/jobs?tab=other")["sections"]["ready"] if x["row"] == 2] == [True]
+    secs = get("/api/jobs?tab=other")["sections"]  # the Apply tab: under Do on the laptop, worked as a Ready to apply row
+    assert 2 not in [x["row"] for x in secs["ready"]], secs["ready"]
+    assert [(x["row"], x["on_laptop"], x["was"]) for x in secs["laptop"]] == [(2, True, "ready")], secs["laptop"]
     marked = get("/api/other")
     assert [(x["row"], x["on_laptop"]) for x in marked["ready"]] == [(2, True)] and marked["applied"][0]["on_laptop"] is False, marked
     assert marked["ready"][0]["notes"].startswith("match 90% | DO ON THE LAPTOP")
@@ -886,7 +888,7 @@ try:
         applied.locator("summary").click()
         page.click("[data-testid=tab-other]")
         page.wait_for_selector("[data-testid=section-other-ready]")  # the Other jobs tab is the second tab of Apply
-        # a row marked "do it on the laptop" shows a chip next to its Apply button (the others do not)
+        # a row marked "do it on the laptop" moves to Do on the laptop, its Apply with it (the others stay)
         ready_now = get("/api/other")["ready"]
         assert ready_now, "the demo's Other jobs tab has an Approved row here"
         target = ready_now[0]["row"]
@@ -897,11 +899,11 @@ try:
         try:
             page.reload()
             page.click("[data-testid=tab-other]")
-            page.wait_for_selector(f"[data-testid=other-assist-{target}-laptop]")
-            chip = page.locator(f"[data-testid=other-assist-{target}-laptop]")
-            assert chip.inner_text() == "do it on the laptop" and "warn" in chip.get_attribute("class")
-            assert page.locator(f"[data-testid=job-other-{target}] [data-testid=other-assist-{target}]").count() == 1  # Start is still there
-            assert page.locator("[data-testid^=other-assist-][data-testid$=-laptop]").count() == 1                # only the marked row
+            page.wait_for_selector(f"[data-testid=section-other-laptop] [data-testid=job-other-{target}]")
+            assert page.locator(f"[data-testid=section-other-laptop] [data-testid=other-assist-{target}]").count() == 1  # Start is still there
+            assert page.locator("[data-testid=section-other-laptop] li").count() == 1                                    # only the marked row
+            assert page.locator(f"[data-testid=section-other-ready] [data-testid=job-other-{target}]").count() == 0
+            assert page.get_attribute("[data-testid=section-other-laptop]", "open") is not None                         # open: still to do
         finally:
             other_data["rows"][target - 1][4] = old_notes
             json.dump(other_data, open(other_file, "w"))
@@ -909,7 +911,7 @@ try:
         page.click("[data-testid=tab-other]")
         page.wait_for_selector("[data-testid=section-other-ready]")
         # (the first answer may be the rows read a moment ago; the sheet is read again behind it and the list follows)
-        page.wait_for_selector("[data-testid$=-laptop]", state="detached")
+        page.wait_for_selector("[data-testid=section-other-laptop]", state="detached")  # none: no section
         page.click("[data-testid=tab-nuworks]")
         manual = get("/api/jobs?tab=nuworks")["sections"]["manual"]  # rows only you can finish on NUworks: a section of the same tab
         assert page.locator("[data-testid=section-nuworks-manual] li").count() == len(manual)
@@ -922,7 +924,7 @@ try:
         # /api/jobs: the same Approved rows, in Start's order, as /api/apply; every section is there for both tabs
         jobs = get("/api/jobs?tab=nuworks")
         assert [r["row"] for r in jobs["sections"]["approved"]] == [r["row"] for r in get("/api/apply")["rows"]]
-        every = {"approved", "agent", "manual", "owed", "ready", "expired", "applied", "interview", "interview2", "accepted", "rejected", "proposed", "closed", "rest"}  # (both tabs: the other tab's stay empty)
+        every = {"approved", "agent", "manual", "owed", "ready", "laptop", "expired", "applied", "interview", "interview2", "accepted", "rejected", "proposed", "closed", "rest"}  # (both tabs: the other tab's stay empty)
         assert set(jobs["sections"]) == every and jobs["sections"]["ready"] == [], list(jobs["sections"])
         assert jobs["tab"] == "nuworks" and jobs["order"] == "default" and jobs["week"] == get("/api/apply")["week"] and "history" in jobs
         assert [r["company"] for r in jobs["sections"]["agent"]] == ["Iron Valley Medical"], jobs["sections"]["agent"]

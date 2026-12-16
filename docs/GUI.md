@@ -147,7 +147,10 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  place in the total). Until 2026-10-26 an "interviewing (NUworks)" chip showed the job's is_interviewing
                  flag as if it were yours: it is about the job, set also on jobs you never applied to, and NUworks never
                  shows a student whom an employer picked), Interview, Interview 2, Accepted, Rejected, Proposed, Dropped or failed, Other rows;
-                 Recent runs here at the end. The
+                 Recent runs here at the end. Both tabs: Do on the laptop (2026-12-16, my request), after the sections
+                 still to do: their rows marked "do it on the laptop" (the homelab's browser was refused, assist.LAPTOP_MARK)
+                 leave Company site needed, By hand on NUworks, Still owed or Ready to apply for it (sections.laptop, each
+                 row's was: the section it left, whose buttons it keeps); open, counted in the tab's number. The
                  other tab: Ready to apply (Approved: the assistant; an internship whose posting has closed leaves it for
                  Closed postings, folded: sections.expired, not changed in the sheet, Drop clears it; the homelab's queue
                  skips them too, intern.closes_func), Applied, Interview, Interview 2, Accepted, Rejected, Proposed, Dropped or
@@ -161,7 +164,7 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  my request; on Company site needed too, 2026-11-17); an internship's from its posting (gui.intern_facts), else
                  "no close date · posted N days ago"; "asks for juniors+" (jobs.year_asked: the class year a posting asks for,
                  when above yours; from NUworks' class levels, the scorer's class_req, an internship's year_req); the queue's
-                 place; "do it on the laptop" when the homelab's browser was refused; "free-response" when its assistant
+                 place (under Do on the laptop the section says why, no chip); "free-response" when its assistant
                  was ended with End: requires free-response, row_view free_response), what to do next, Open, and More (⋯;
                  on a phone in the row's top right corner). The dropdown (GET /api/job?tab=&url=, read when it opens, open
                  rows stay open across redraws): where, pay, close date; kind of work and your tags (AR/XR...), the class
