@@ -131,6 +131,15 @@ assert K({"from": "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>", "subje
 assert K({"from": "LinkedIn <notifications-noreply@linkedin.com>", "subject": "your posts got views"}) is None
 assert K({"from": "Handshake <handshake@m.joinhandshake.com>", "subject": "New jobs for you"}) == "handshake"
 assert K({"from": "Handshake <handshake@m.joinhandshake.com>", "subject": "Confirm Your Email"}) is None
+# Handshake's account notices (the first two as its 2026 mail words them) and other mail are not alerts...
+for s in ("Your primary email address was updated", "Action required: Confirm your Handshake email", "Verify your email",
+          "New sign-in to your Handshake account", "Your application to Acme Robotics was submitted",
+          "You’ve applied to Example Bank", "Acme Health messaged you", "You're invited to apply"):
+    assert K({"from": "Handshake <handshake@m.joinhandshake.com>", "subject": s}) is None, s
+# ...but a job title holding one of their words is
+for s in ("Application Security Intern at Acme Robotics and 3 more", "Applied Scientist Intern: Example Bank",
+          "Design Verification Intern at Example Grid Co", "New jobs have been added to your saved search"):
+    assert K({"from": "Handshake <handshake@m.joinhandshake.com>", "subject": s}) == "handshake", s
 assert K({"from": "Me <student@school.example>", "subject": "FW: 2 new jobs for you", "html": HANDSHAKE_FORWARD}) == "handshake"
 assert K({"from": "Me <student@school.example>", "subject": "FW: Your application was submitted",
           "html": HANDSHAKE_FORWARD}) is None  # (Handshake's other mail, forwarded too)

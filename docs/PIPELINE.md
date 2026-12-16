@@ -153,7 +153,8 @@ zshah101's has no such part and stays as it is); off saves false.
   Gmail by a forward from my school address, which I set up): LinkedIn's saved-search alerts (jobalerts-noreply@ or
   jobs-listings@linkedin.com) and Handshake's (from joinhandshake.com, or a forward of one: "FW:" / "Fwd:" with
   Handshake's links; Outlook's Safe Links unwrapped). Each internship update reads the new ones (Gmail's search
-  alerts.QUERY, the last 14 days, each message once; Handshake's other mail, an application or a message, never) and
+  alerts.QUERY, the last 14 days, each message once; Handshake's other mail, an application, a message or the account's
+  notices, never: alerts.NOT_ALERT, by phrases, so "Application Security Intern" in a subject is still an alert) and
   keeps each job's title, company, place and link, nothing else (data/intern/alerts.json). LinkedIn: its plain text,
   each job's title, company and place the last lines before "View job: <link>" (the email's own lines, badges such as
   "Apply with resume & profile" left out; alerts.tail_fields; checked on public copies of real 2025-26 alerts: every

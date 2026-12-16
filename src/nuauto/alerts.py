@@ -49,8 +49,15 @@ JOB_LINKS = {  # a job's own link in each source's mail: group 1 = its id there
 LINK_OF = {"linkedin": "https://www.linkedin.com/jobs/view/{}/", "handshake": "https://app.joinhandshake.com/jobs/{}"}
 COMPANY_PAGE = re.compile(r"(linkedin\.com/(comm/)?company/|joinhandshake\.com/(stu/)?(employers|companies)/)", re.I)
 FORWARD = re.compile(r"^\s*(fw|fwd)\s*:", re.I)
-NOT_ALERT = re.compile(r"\b(confirm|verif|password|applied|application|interview|messaged?|welcome|offer|invit)",
-                       re.I)  # Handshake's other mail (an application sent, a message): never read as an alert
+# Handshake's other mail by its subject (an application sent, a message, the account's notices such as "Your primary
+# email address was updated"): never read as an alert. Phrases where a job title could hold the word: "Application
+# Security Intern", "Applied Scientist Intern" and "Design Verification Intern" are alerts.
+NOT_ALERT = re.compile(
+    r"\b(confirm|password|welcome|invit|interview|messaged?\b|verify|verification (code|link|email)"
+    r"|your application|application (to|for|was|has|is|status|update|submitted|received|viewed|sent)\b"
+    r"|you(['’]ve| have)? (just )?applied|applied (to|for)\b|(an|your|job) offer\b"
+    r"|email address|primary email|your account|account (settings|security|access)\b|unsubscri|deactivat"
+    r"|(new|unusual) (sign[- ]?in|log[- ]?in|device))", re.I)
 VIEW = re.compile(r"^\s*view job:\s*(\S+)", re.I)  # LinkedIn's plain text: the job's lines, then "View job: <link>"
 SEPARATOR = re.compile(r"^\s*[-=_*]{8,}\s*$")
 SPLIT = re.compile(r"\s+[·•|]\s+")  # "Acme · Boston, MA (Hybrid)"
