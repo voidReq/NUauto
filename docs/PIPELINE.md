@@ -165,8 +165,10 @@ zshah101's has no such part and stays as it is); off saves false.
   first one is open. A link with no number that several titles on one list share is a careers page, not a job; one with
   a number is a job board only when its titles there name different jobs (intern.alike: one list rewording a job, or
   listing it on two of the company's boards, keeps it a job: 2026-12-13, found in review, it had hidden such jobs'
-  copies from matching). zshah101's list has a row per opening (intern.REPEATS): its own row with the same company,
-  title and places while the first is open is one more opening, shown once (the same day: the earlier posted first).
+  copies from matching). A list's own row with the same company, title and places while the first is open is one more
+  opening, shown once, on every list (the same day: the earlier posted first). zshah101's has a row per opening;
+  Simplify's lists some jobs on two of a company's boards or several times (2026-12-16, my request: 203 open repeats,
+  71 of them in Review). The card says "N more openings like this (same title and place)" (intern.more_openings).
 - Steps: 1. the lists. Rules (intern.rules): not a duplicate, still open on its list, open to undergraduates
   (degrees list a Bachelor's, or none). 2. Claude triage on titles (prompts/INTERN_TRIAGE_PROMPT.md, same student /
   keep / drop text as the co-ops): drops only clearly unrelated roles; kept ones get a fit (high / medium / low),
@@ -195,7 +197,8 @@ zshah101's has no such part and stays as it is); off saves false.
 - Review (GUI: the source switch; terminal: `nuauto intern approve` / `rate`): ordered like the co-ops (jobs closing
   within 7 days first, when the posting says when; then your Proposed Other jobs rows; then score, half taste once
   trained). The model learns from co-op and internship decisions together, plus Other jobs rows (Approved, Applied...)
-  as yes; one data/ratings.json. Approve = an Approved row in the Other jobs tab (Notes "<term> internship (<list>);
+  as yes; one data/ratings.json. A hidden copy counts for the job shown (intern.copies): its sheet row, Proposed row or
+  rating keeps the job out of Review, or marks it, as its own would. Approve = an Approved row in the Other jobs tab (Notes "<term> internship (<list>);
   match ..."), so no weekly or total cap; Undo = that row back to Proposed. Apply: `nuauto assist other <row>`.
 - Data: data/intern/ (listings, source, links, triage, details/, failed, scores, categories, category_sets, pool, unread,
   scans). No message per run: the morning message counts the last day's new pool internships, with the best one.

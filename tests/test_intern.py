@@ -341,13 +341,18 @@ same, _ = intern.mark_dupes({x["id"]: x for x in [
     lst("v3", "vansh", "Analyst Intern", B), lst("v4", "vansh", "Security Intern", B),
     lst("s4", "simplify", "Developer Intern", B, seen="2026-12-02")]})
 assert {i: x["dup_of"] for i, x in same.items() if x.get("dup_of")} == {"v1": "s1", "v2": "s1", "z1": "s1", "z2": "s2"}
-# zshah101's list has a row per opening: the same company, title and places again (the first open) is shown once
+# a list's own row with the same company, title and places again (the first open) is one more opening: shown once
 C = "https://jobs.example.net/jobs/R2026822"
 reps, n_reps = intern.mark_dupes({x["id"]: x for x in [
     lst("z3", "zshah", "Cybersecurity Intern", C + "88"), lst("z4", "zshah", "Cybersecurity Intern - Summer 2027", C + "65"),
     lst("z5", "zshah", "Cybersecurity Intern", C + "72", places=("Remote",)),  # another place: another job
-    lst("v5", "vansh", "Data Intern", "https://x.example.com/jobs/77701"), lst("v6", "vansh", "Data Intern", "https://x.example.com/jobs/77702")]})
-assert {i: x["dup_of"] for i, x in reps.items() if x.get("dup_of")} == {"z4": "z3"} and n_reps == 1  # (not vanshb03's)
+    lst("v5", "vansh", "Data Intern", "https://x.example.com/jobs/77701"), lst("v6", "vansh", "Data Intern", "https://x.example.com/jobs/77702"),
+    lst("s5", "simplify", "Data Intern", "https://y.example.com/a/77701"), lst("s6", "simplify", "Data Intern", "https://y.example.com/b/77702"),
+    lst("s7", "simplify", "Data Intern", "https://y.example.com/c/77703", active=False)]})
+assert {i: x["dup_of"] for i, x in reps.items() if x.get("dup_of")} == {"z4": "z3", "v5": "s5", "v6": "s5", "s6": "s5", "s7": "s5"}
+assert n_reps == 5 and intern.shown_as(reps, "v6") == "s5" and intern.shown_as(reps, "z5") == "z5"
+assert {k: sorted(x["id"] for x in v) for k, v in intern.copies(reps).items()} == {"z3": ["z4"], "s5": ["s6", "s7", "v5", "v6"]}
+assert intern.more_openings(reps) == {"z3": 1, "s5": 1}  # its own list's open ones (not vanshb03's copies, not closed s7)
 reps, _ = intern.mark_dupes({x["id"]: x for x in [lst("z3", "zshah", "Cybersecurity Intern", C + "88", active=False),
                                                    lst("z4", "zshah", "Cybersecurity Intern", C + "65")]})
 assert not reps["z4"].get("dup_of")  # the first one closed: this one is shown
@@ -684,6 +689,8 @@ real = intern.load("listings.json", {})
 intern.save("listings.json", {**real, "szcopy": {**real[ID(6)], "id": "szcopy", "list": "zshah", "dup_of": ID(6),
                                                   "sponsorship": "U.S. Citizenship is Required"}})
 assert "US citizens only" in {r["id"]: r for r in intern.build_pool()}[ID(6)]["flags"]
+intern.save("listings.json", {**real, "s6more": {**real[ID(6)], "id": "s6more", "dup_of": ID(6), "url": "https://jobs.example.com/6b"}})
+assert "1 more opening like this (same title and place)" in {r["id"]: r for r in intern.build_pool()}[ID(6)]["flags"]
 intern.save("listings.json", real)
 assert intern.citizens_only({"a": {"sponsorship": "Other"}, "b": {"sponsorship": "U.S. Citizenship is Required", "dup_of": "c"},
                              "c": {"dup_of": "a"}, "d": {"sponsorship": "U.S. Citizenship is Required"}}) == {"a", "d"}
@@ -721,6 +728,16 @@ todo, _ = intern.review_queue("approve", {}, [R(7, "https://jobs.example.com/6",
 assert todo[0]["id"] == ID(6) and todo[0]["row"] == 7 and "already Proposed (Other jobs row 7)" in todo[0]["flags"]
 todo, _ = intern.review_queue("approve", {ID(6): {"label": 0, "date": "x"}}, [])
 assert ID(6) not in [r["id"] for r in todo]
+# a copy's row or rating (the same job on another list, or another opening) counts for the one shown: never offered twice
+real = intern.load("listings.json", {})
+intern.save("listings.json", {**real, "svcopy6": {**real[ID(6)], "id": "svcopy6", "list": "vansh", "dup_of": ID(6),
+                                                   "url": "https://other.example.com/6"}})
+assert ID(6) not in [r["id"] for r in intern.review_queue("approve", {}, [R(3, "https://other.example.com/6", "Approved")])[0]]
+assert ID(6) not in [r["id"] for r in intern.review_queue("approve", {"svcopy6": {"label": 0, "date": "x"}}, [])[0]]
+assert ID(6) not in [r["id"] for r in intern.review_queue("rate", {"svcopy6": {"label": 1, "date": "x"}}, [])[0]]
+todo, _ = intern.review_queue("approve", {}, [R(8, "https://other.example.com/6", "Proposed")])
+assert todo[0]["id"] == ID(6) and todo[0]["row"] == 8 and "already Proposed (Other jobs row 8)" in todo[0]["flags"]
+intern.save("listings.json", real)
 todo, _ = intern.review_queue("rate", {}, [])
 assert [r["id"] for r in todo] == [ID(6)]  # rate: scored ones only
 view = intern.job_view(todo[0], intern.details_for(todo[0]))

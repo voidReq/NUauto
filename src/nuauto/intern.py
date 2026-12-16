@@ -450,18 +450,16 @@ def alike(a, b):
     return a <= b or b <= a
 
 
-REPEATS = {"zshah"}  # lists with a row per requisition (zshah101's "N openings": the same title and place, opened again)
-
-
 def mark_dupes(listings):
     """Each job once: a listing that another list had first (seen earlier; on the same day the earlier list in LISTS)
     gets dup_of = that listing's id, and rules() leaves it out. The same job = the same posting link or the same company
     and job number in the link (another host or board), except a link that several titles on one list share (a careers
     page, not a job) or a link or number whose titles there name different jobs (not alike: one list's job reworded
     still counts); or the same company and title in the same place (same_place) while that listing is open (a closed
-    one may be an old posting with the same title). On a REPEATS list, also its own row with the same company, title and
-    places while that one is open: one more opening of a job it lists. Once a duplicate, always: a stale copy never comes
-    back when the first one closes. Returns (listings, duplicates)."""
+    one may be an old posting with the same title). Also a list's own row with the same company, title and places while
+    that one is open: one more opening of a job it lists (zshah101's has a row per opening; Simplify's sometimes lists
+    one job on two of the company's boards, or several openings), shown once. Once a duplicate, always: a stale copy
+    never comes back when the first one closes. Returns (listings, duplicates)."""
     out = {i: dict(x) for i, x in listings.items()}
     order = {k: n for n, (k, _, _) in enumerate(LISTS)}
     company = lambda x: " ".join(company_words(x["company"])[:1])  # noqa: E731  (same_company checks the rest)
@@ -485,8 +483,8 @@ def mark_dupes(listings):
                     and (isinstance(k, str) or same_company(out[i]["company"], x["company"]))), None)
         if hit is None:
             hit = next((i for i in by_title.get(t, []) if out[i].get("active") and same_company(out[i]["company"], x["company"])
-                        and (same_place(out[i], x) if other(i) else
-                             mine in REPEATS and sorted(out[i]["locations"]) == sorted(x["locations"]))), None)
+                        and (same_place(out[i], x) if other(i) else sorted(out[i]["locations"]) == sorted(x["locations"]))),
+                       None)
         if hit:
             x["dup_of"] = hit
         else:
@@ -612,7 +610,7 @@ def refresh(log=print):
     for key in new:
         mine = [x for x in listings.values() if x.get("list", "simplify") == key and x["active"]]
         dups = [x for x in mine if x.get("dup_of")]
-        again = sum(1 for x in dups if list_of(x["dup_of"]) == key)  # (a REPEATS list's own)
+        again = sum(1 for x in dups if list_of(x["dup_of"]) == key)  # (its own: more openings)
         why = ([f"{len(dups) - again} another list had first"] if len(dups) > again else []) + \
             ([f"{again} more opening{'s' * (again > 1)} of a job it lists"] if again else [])
         log(f"{NAMES[key]}: {len(mine) - len(dups)} open for {TERM}" + (f" (and {', '.join(why)})" if why else "")
@@ -853,15 +851,38 @@ def cat_import():
 CITIZENS = "citizenship is required"  # in a list's sponsorship words ("U.S. Citizenship is Required")
 
 
+def shown_as(listings, i):
+    """The listing shown for listing i: i itself, or the one it is a copy of (mark_dupes; a copy of a copy: the one
+    shown)."""
+    seen = set()
+    while (listings.get(i) or {}).get("dup_of") in listings and i not in seen:
+        seen.add(i)
+        i = listings[i]["dup_of"]
+    return i
+
+
+def copies(listings):
+    """{shown id: [its copies]}: the listings marked the same job as it (another list's, or more openings on its own)."""
+    out = {}
+    for i, x in listings.items():
+        if x.get("dup_of"):
+            out.setdefault(shown_as(listings, i), []).append(x)
+    return out
+
+
 def citizens_only(listings):
     """Ids of the listings that a list says need US citizenship: in their own list, or in another list that has the same
     job (a duplicate's word counts for the one shown: zshah101's reads it from the posting's text)."""
-    out = set()
+    return {shown_as(listings, i) for i, x in listings.items() if CITIZENS in str(x.get("sponsorship") or "").lower()}
+
+
+def more_openings(listings):
+    """{shown id: how many more open openings of it its own list has} (the same company, title and places again)."""
+    out = {}
     for i, x in listings.items():
-        if CITIZENS in str(x.get("sponsorship") or "").lower():
-            for _ in range(len(LISTS)):  # (a duplicate of a duplicate: the one shown)
-                i = listings[i].get("dup_of") if listings[i].get("dup_of") in listings else i
-            out.add(i)
+        first = shown_as(listings, i)
+        if x.get("dup_of") and x.get("active") and x.get("list", "simplify") == listings[first].get("list", "simplify"):
+            out[first] = out.get(first, 0) + 1
     return out
 
 
@@ -923,7 +944,7 @@ def build_pool(today=None, details=None):
     details = load_details() if details is None else details
     cats, sets = load("categories.json", {}), load("category_sets.json", {})
     liked = {i for i, r in jobs.load("ratings.json", {}).items() if r.get("label") == 1}
-    citizens, pool = citizens_only(listings), []
+    citizens, more, pool = citizens_only(listings), more_openings(listings), []
     for i, d in details.items():
         x = listings.get(i)
         if x is None or i not in scores:
@@ -933,6 +954,8 @@ def build_pool(today=None, details=None):
         if not keep:
             continue
         match = scores[i]["match"]
+        if more.get(i):
+            flags = flags + [f"{more[i]} more opening{'s' * (more[i] > 1)} like this (same title and place)"]
         if i in liked and match < threshold:
             flags, threshold = flags + ["kept: rated yes"], match
         if match >= threshold:
@@ -999,19 +1022,26 @@ def ranked_pool(ratings, other_rows, nuworks_rows=()):
 def review_queue(mode, ratings, other_rows, nuworks_rows=(), today=None):
     """What Review shows for internships, as (todo, urgent), like jobs.review_queue. approve: pool jobs not in the
     Other jobs tab and not rated no (closing within a week first, when the posting says when), then the ones that
-    could not be read. rate: unrated pool jobs, in rating order."""
+    could not be read. rate: unrated pool jobs, in rating order. A copy's row or rating (copies: the same job on another
+    list, or another opening of it) counts for the one shown, so one job is never offered twice."""
     in_sheet, proposed = sheet_urls(other_rows), proposed_rows(other_rows)
     pool, _ = ranked_pool(ratings, other_rows, nuworks_rows)
+    alias = copies(load("listings.json", {}))
+    links = lambda r: [r["url"]] + [real_url(c["url"]) for c in alias.get(r["id"], [])]  # noqa: E731
+    ids = lambda r: [r["id"]] + [c["id"] for c in alias.get(r["id"], [])]  # noqa: E731
+    in_tab = lambda r: any(u in in_sheet for u in links(r))  # noqa: E731
+    row_of = lambda r: next((proposed[u] for u in links(r) if u in proposed), None)  # noqa: E731
     if mode == "rate":
-        return jobs.rating_order([r for r in pool if r["id"] not in ratings and r["url"] not in in_sheet
-                                  and r["url"] not in proposed]), []
-    keep = lambda r: r["url"] not in in_sheet and ratings.get(r["id"], {}).get("label") != 0  # noqa: E731
+        return jobs.rating_order([r for r in pool if not any(i in ratings for i in ids(r)) and not in_tab(r)
+                                  and row_of(r) is None]), []
+    keep = lambda r: not in_tab(r) and not any(ratings.get(i, {}).get("label") == 0 for i in ids(r))  # noqa: E731
     todo = []
     for r in pool + unread_entries(today):
         if not keep(r):
             continue
-        if r["url"] in proposed:  # its Other jobs row is Proposed: y turns that row Approved
-            r = {**r, "row": proposed[r["url"]], "flags": r["flags"] + [f"already Proposed (Other jobs row {proposed[r['url']]})"]}
+        row = row_of(r)
+        if row is not None:  # its Other jobs row is Proposed: y turns that row Approved
+            r = {**r, "row": row, "flags": r["flags"] + [f"already Proposed (Other jobs row {row})"]}
         todo.append(r)
     mine = [r for r in todo if r.get("row")]
     rest = [r for r in todo if not r.get("row")]
