@@ -754,6 +754,14 @@ try:
         body = page.inner_text("body")
         assert "null" not in body and "undefined" not in body and "Demo mode" in body
         page.wait_for_selector("[data-testid=health-google].ok")
+        assert page.locator("[data-testid=health-nuworks]").count() == 1  # (co-op updates on: NUworks is checked)
+        post("/api/settings", {"coop_updates": False})  # co-op updates off: NUworks is not checked, so no chip for it
+        page.reload()
+        page.wait_for_selector("[data-testid=health-google]")
+        assert page.locator("[data-testid=health-nuworks]").count() == 0
+        post("/api/settings", {"coop_updates": True})
+        page.reload()
+        page.wait_for_selector("[data-testid=health-nuworks]")
         # a status chip: its popover's Check now runs that check again and shows the new result in place
         page.click("[data-testid=health-sheet]")
         page.click("[data-testid=recheck-sheet]")
@@ -770,6 +778,10 @@ try:
 
         page.click("[data-testid=nav-review]")
         page.wait_for_selector("[data-testid=job-card]")
+        # the usual order is said once above the list; a card shows an Order line only when its own is special
+        assert page.inner_text("[data-testid=review-order]") == "Order: by score (taste counts once you have 5 yes and 5 no)"
+        assert all(j.get("order") != "by score (taste counts once you have 5 yes and 5 no)" for j in get("/api/review?mode=approve")["jobs"])
+        assert page.locator("[data-testid=job-order]").all_inner_texts().count("by score (taste counts once you have 5 yes and 5 no)") == 0
         page.fill("[data-testid=review-search]", "zzqxnotaword")  # a search with no hits, then cleared
         page.wait_for_selector("[data-testid=review-nomatch]")
         page.click("[data-testid=review-nomatch] button")
@@ -1175,6 +1187,7 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
         page.wait_for_selector("[data-testid=answers-save]")
         assert "are you at least 18 years old? *" in [x.input_value() for x in page.locator("tbody input[aria-label=Question]").all()]
         assert page.locator("thead th", has_text="NUworks only").count() == 1
+        assert page.inner_text("[data-testid=bank-nuworks]") == "All jobs" and page.inner_text("[data-testid=bank-other]") == "Other jobs only"
         page.click("[data-testid=bank-other]")
         page.wait_for_selector("[data-testid=bank-other][aria-pressed=true]")
         questions = [x.input_value() for x in page.locator("tbody input[aria-label=Question]").all()]

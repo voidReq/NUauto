@@ -138,6 +138,10 @@ assert iv["view"]["count"] == 3 and {x["key"] for x in iv["facets"]} >= {"ma", "
 assert insights.summarize(pool, details, [row(2, "1", "Applied")], today=TODAY, pick="rejected")["sets"][-1] == {"key": "rejected", "label": "Rejected", "count": 0}
 # several places (an internship): Massachusetts if any is
 assert insights.states_of({"location": "Austin, TX; Boston, MA"}) == {"TX", "MA"} and insights.states_of({"states": ["US-MA"]}) == {"MA"}
+multi = insights.group([({"location": "Cambridge, MA; New York, NY"}, None), ({"location": "Boston, MA; Cambridge, MA"}, None),
+                        ({"location": "Remote"}, None)], TODAY)
+assert {x["label"]: x["count"] for x in multi["places"]} == {"Massachusetts": 2, "New York": 1, "Remote": 1}, multi["places"]
+assert {x["label"]: x["count"] for x in multi["cities"]} == {"Cambridge, MA": 2, "New York, NY": 1, "Boston, MA": 1}, multi["cities"]
 assert insights.facets({"location": "Remote, USA"}, None) == {"remote"} and insights.facets({}, "nonsense") == {"cat:other"}
 
 # empty everything: no crash, nothing made up

@@ -143,10 +143,13 @@ def group(entries, today):
     buckets = Counter(next(label for a, b, label in PAY_BUCKETS if a <= m < b) for m in mids)
     places, cities = Counter(), Counter()  # places: a state's name, or Remote / Multiple locations / abroad
     for d, _ in entries:
-        label, state = place(d.get("location"))
-        places[STATES[state] if state else label] += 1
-        if state:
-            cities[f"{label}, {state}"] += 1
+        # several places ("Cambridge, MA; New York, NY": the internship lists join them with ";"): the job counts under
+        # each, once per place and once per city
+        found = [place(p) for p in str(d.get("location") or "").split(";") if p.strip()] or [place("")]
+        for key in {STATES[state] if state else label for label, state in found}:
+            places[key] += 1
+        for city in {f"{label}, {state}" for label, state in found if state}:
+            cities[city] += 1
     cats = Counter(jobs.category_label(c) if c in jobs.CATEGORIES else jobs.category_label("other") for _, c in entries if c)
     # each job counts once per skill / function, however often it lists it
     skills = Counter(s for d, _ in entries for s in set(d.get("skills") or []) if s)

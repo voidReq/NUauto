@@ -1001,11 +1001,11 @@ def review(mode, q="", category="", source="nuworks", quick=False):
                  else jobs.order_text(r, why))
         out.append({"id": r["id"], "title": r["title"], "company": r["company"], "category": r["category"],
                     "category_label": jobs.category_label(r["category"]),
-                    "order": order,
+                    **({} if order == jobs.ORDER_GENERIC else {"order": order}),
                     "match": r["match"], "closes_text": jobs.closes_text(day),
                     "soon": day is not None and (day - date.today()).days <= jobs.URGENT_DAYS,
                     "rating": (ratings.get(r["id"]) or {}).get("label")})
-    return {"jobs": out, "urgent": [r["id"] for r in urgent], "mode": mode, "source": source, "total": len(todo), "stale": stale,
+    return {"jobs": out, "order_note": jobs.ORDER_GENERIC, "urgent": [r["id"] for r in urgent], "mode": mode, "source": source, "total": len(todo), "stale": stale,
             "categories": [{"key": k, "label": jobs.category_label(k), "count": counts[k]}
                            for k in sorted(counts, key=lambda k: (-counts[k], k))]}
 

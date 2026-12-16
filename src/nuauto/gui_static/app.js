@@ -397,7 +397,9 @@ const SHORT = { ok: "OK", warn: "Check", fail: "Problem", busy: "Busy", unknown:
 function renderHealth() {
   const strip = $("#health");
   const by = Object.fromEntries(S.checks.map((c) => [c.id, c]));
-  const dots = STRIP.filter((id) => by[id] && !(HIDDEN_WHEN_OFF.has(id) && by[id].status === "off")).map((id) => {
+  const dots = STRIP.filter((id) => by[id] && !(HIDDEN_WHEN_OFF.has(id) && by[id].status === "off")
+    && !(id === "nuworks" && S.state && S.state.coop_updates === false)).map(  // (co-op updates off: NUworks is not checked any more)
+    (id) => {
     const c = by[id];
     return el("button", { class: `dot ${c.status}`, testid: `health-${id}`, title: c.detail, "aria-label": `${c.title}: ${c.detail}`,
       onclick: (e) => { e.stopPropagation(); healthPopover(c); } }, el("i"), el("span", { text: c.title }));
@@ -781,7 +783,7 @@ screens.review = async (view) => {
   cat.addEventListener("change", () => setFilter(q, cat.value));
   fill(view, el("div", { class: "row between toolbar" }, sourceSeg ? el("div", { class: "row" }, sourceSeg, seg) : seg,
       el("span", { class: "small muted", id: "review-pos" })),
-    el("div", { class: "row toolbar" }, search, cat), body);
+    el("div", { class: "row toolbar" }, search, cat), el("p", { class: "small muted", id: "review-order", testid: "review-order", hidden: true }), body);
 
   const listMode = () => !!q;  // a text search shows every match as a card; no search = one job at a time
 
@@ -811,6 +813,13 @@ screens.review = async (view) => {
     fill(cat, el("option", { value: "", text: `All kinds of work (${total})` }),
       ...list.map((c) => el("option", { value: c.key, text: `${c.label} (${c.count})` })));
     cat.value = category;
+  }
+
+  // The usual order said once (cards with a special order say their own)
+  function drawOrder(r) {
+    const o = $("#review-order");
+    o.hidden = !r.order_note;
+    o.textContent = r.order_note ? `Order: ${r.order_note}` : "";
   }
 
   function setMode(m) {
@@ -843,7 +852,7 @@ screens.review = async (view) => {
     catch (e) { clearTimeout(slow); if (mine === loadSeq && body.isConnected) fill(body, el("div", { class: "note fail", text: e.message })); return; }
     clearTimeout(slow);
     if (mine !== loadSeq || !body.isConnected) return;
-    all = r.jobs; total = r.total; cards.clear(); drawCategories(r.categories);
+    all = r.jobs; total = r.total; cards.clear(); drawCategories(r.categories); drawOrder(r);
     relist();
     moved = i > 0;
     show();
@@ -859,7 +868,7 @@ screens.review = async (view) => {
     if (mine !== loadSeq || !body.isConnected) return;
     const old = jobs, was = new Map(old.map((j) => [j.id, JSON.stringify({ ...j, rating: null })]));
     const changed = (j) => was.get(j.id) !== JSON.stringify({ ...j, rating: null });  // (a rating made here is not a change)
-    total = r.total; drawCategories(r.categories);
+    total = r.total; drawCategories(r.categories); drawOrder(r);
     all = r.jobs;
     const fresh = pick();
     if (fresh.length === old.length && fresh.every((j, k) => j.id === old[k].id && !changed(j))) return position();
@@ -2129,7 +2138,7 @@ screens.answers = async (view) => {
   function setBank(b) { bank = b; sessionStorage.setItem("answersBank", b); filter = ""; reload(); }
   function draw() {
     const seg = el("div", { class: "seg", role: "group", "aria-label": "Which answers" },
-      ...[["nuworks", "NUworks"], ["other", "Other jobs"], ["long", "Long answers"]].map(([k, t]) =>
+      ...[["nuworks", "All jobs"], ["other", "Other jobs only"], ["long", "Long answers"]].map(([k, t]) =>
         el("button", { "aria-pressed": String(bank === k), testid: `bank-${k}`, text: t, onclick: () => setBank(k) })));
     if (bank === "long") return drawLong(seg);
     const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || [r.question, r.answer, ...r.aliases].join(" ").toLowerCase().includes(filter));
@@ -2148,10 +2157,10 @@ screens.answers = async (view) => {
       el("td", { class: "narrow" }, el("button", { class: "btn small ghost", text: "Remove", "aria-label": `Remove ${r.question}`,
         onclick: () => { rows.splice(i, 1); draw(); } })))));
     fill(view, el("div", { class: "card" },
-      el("div", { class: "row between" }, el("h2", { text: bank === "other" ? "Answers for Other jobs" : "Your answers" }), seg),
+      el("div", { class: "row between" }, el("h2", { text: bank === "other" ? "Answers for Other jobs only" : "Answers for all jobs" }), seg),
       el("p", { class: "small muted", text: bank === "other" ?
-        "For jobs in your sheet's Other jobs tab (not on NUworks). The assistant looks here first, then in your NUworks answers, except the ones marked NUworks only (co-op dates and term). What it saves during an Other jobs application goes here, never into your NUworks answers." :
-        "When a form asks a question, NUauto fills it only from here, and only on an exact match (capital letters and spaces at the ends don't matter). Always-ask entries (salary, work authorization…) are never filled: you're asked each time. NUworks only: never used for jobs in your Other jobs tab (they get their own answer, under Other jobs)." }),
+        "Only for jobs in your sheet's Other jobs tab (not on NUworks; Summer internships too). The assistant looks here first, then in All jobs, except the ones marked NUworks only (co-op dates and term). What it saves during an Other jobs application goes here, never into All jobs." :
+        "Used for every job (NUworks and Other jobs; Other jobs look in their own answers first). When a form asks a question, NUauto fills it only from here, and only on an exact match (capital letters and spaces at the ends don't matter). Always-ask entries (salary, work authorization…) are never filled: you're asked each time. NUworks only: never used for jobs in your Other jobs tab (they get their own answer, under Other jobs only)." }),
       data.locked ? el("div", { class: "note warn", text: "A run is using the answer bank right now. You can edit when it is over." }) : null,
       el("div", { class: "row between" }, el("input", { type: "search", placeholder: "Search (Ctrl+F)", value: filter, "aria-label": "Search answers", "data-find": true, testid: "answers-search",
         oninput: (e) => { filter = e.target.value.toLowerCase(); draw(); $("input[aria-label='Search answers']").focus(); } }),

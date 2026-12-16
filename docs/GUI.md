@@ -80,7 +80,8 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
   Review         one pool job at a time. Approve mode: Approve (y) adds it to the sheet as Approved at once
                  (or, for one of your Proposed rows, which Review shows first, turns that row Approved).
                  Each card shows Match (and the bar it needed), Score (+ your taste once the model has 5 yes and 5 no),
-                 Order (why it sits there: closing within a week, your Proposed row, half score / half taste, a kind
+                 Order (said once above the list as a muted line, review-order, when it is the usual "by score (taste counts once you have 5 yes
+                 and 5 no)": then the card has none; why it sits there otherwise: closing within a week, your Proposed row, half score / half taste, a kind
                  of work set to come last, or "rating order" in Rate only), Closes, Pay, Flags, Skills, and "Also on
                  the company site?" when the posting says so; the terminal viewer shows the Score. Posted (2026-10-28,
                  an advisor's tip; co-ops from the update's job list): how long ago, colored like Apply's chips, and
@@ -219,7 +220,7 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  at a time (insights.SETS: Your pool, Applied = every sent row, Interview = Interview + Interview 2 +
                  Accepted, Interview 2, Accepted, Rejected; past the first two only once they hold a job), and Only, tags
                  narrowing it, several at once, each a job must carry (insights.facets: Massachusetts (any of its places),
-                 Remote, each kind of work, each of your tags; a tag no job here carries is left out); every chip says how
+                 Remote, each kind of work, each of your tags; a job with several places ("Cambridge, MA; New York, NY") counts under each, once; a tag no job here carries is left out); every chip says how
                  many jobs it would show next to what is chosen; Clear; the heading names them ("Jobs you applied to ·
                  Massachusetts"); remembered for the session. For those jobs: median and usual pay, share in Massachusetts,
                  closing this week (pool) or pay listed (the rest); an hourly-pay histogram; by state (top 5 + Other, top cities); kind of
@@ -227,9 +228,10 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  internship list gives no skills), job function, class year asked (jobs.year_asked).
                  insights.py, also `nuauto insights` in a terminal. Read-only; pay that doesn't read as $10-150/h
                  counts as not listed
-  Answers        the answer bank as a table (exact-match rules unchanged); locked while a run uses it. NUworks / Other
-                 jobs / Long answers switch: Long answers (2026-11-06) lists local/long_answers.json read-only, newest
-                 first, each answer folded (question, company, date, words; the text hidden in --view); the Other jobs
+  Answers        the answer bank as a table (exact-match rules unchanged); locked while a run uses it. All jobs / Other
+                 jobs only / Long answers switch (the tabs were NUworks / Other jobs until 2026-12-16: the first bank, answers.json, is
+                 used for every job; Other jobs and internships look in the second one first): Long answers (2026-11-06) lists local/long_answers.json read-only, newest
+                 first, each answer folded (question, company, date, words; the text hidden in --view); the Other jobs only
                  bank (answers_other.json) is its own table; the NUworks one has a "NUworks
                  only" column (never used for Other jobs; default on for start/end date and co-op term). Columns: question,
                  answer, type (any / text / dropdown), always ask, other wordings. Search (Ctrl+F) narrows it to questions,
@@ -388,7 +390,8 @@ HEALTH (health.py; the same checks `nuauto doctor` prints, `nuauto doctor --json
 - The groups the monitor runs (gui.App.GROUPS): quick (files, resume, google, nuworks_saved, updates), sheet, claude,
   firefox, discord, homelab, bitwarden, nuworks, claude_live, app. The homelab's page leaves out homelab, bitwarden and app
   (the laptop's); view mode runs only quick and sheet.
-- The status chips at the top (Google, Sheet, NUworks, Claude Code, Homelab, Bitwarden; the last two only once used): click
+- The status chips at the top (Google, Sheet, NUworks, Claude Code, Homelab, Bitwarden; the last two only once used; no NUworks
+  chip while co-op updates are off, it is not checked then): click
   one for its detail, its fix button and Check now (runs that check's groups again, RECHECK in app.js: google quick +
   sheet, nuworks quick + nuworks, the others their own; "Checking…" until done, the result shows in place). Not in view mode.
 - Checks never open a login page, show a secret or change the sheet. A check turning bad (after the first
