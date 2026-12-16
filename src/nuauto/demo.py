@@ -351,6 +351,7 @@ def OTHER_ROWS(today):
 
 # --demo-state homelab: more company-site rows, for the homelab's queue. (NUworks job id or None, company, title, the
 # company's application link, match, done on the laptop). Sessions (review.DEMO_SESSIONS) run on Acme, Beacon, Cobalt.
+# Helix is on SmartRecruiters: the homelab leaves it to the laptop (assist.LAPTOP_SITES).
 HOMELAB_MAIN = [("900161", "Cobalt Labs", "Security Engineering Co-op", "https://cobalt.example/careers/31", 86, False),
                 ("900162", "Delta Devices", "Firmware Co-op", "https://delta.wd5.myworkdayjobs.com/en-US/jobs/21", 88, False),
                 ("900163", "Ember Health", "Security Analyst Co-op", "https://careers.ember.example/jobs/22", 74, False),
@@ -358,7 +359,7 @@ HOMELAB_MAIN = [("900161", "Cobalt Labs", "Security Engineering Co-op", "https:/
 HOMELAB_OTHER = [(None, "Acme Robotics", "Embedded Software Intern", "https://acme.wd1.myworkdayjobs.com/careers/job/11", 90, False),
                  (None, "Beacon Systems", "Hardware Test Intern", "https://jobs.lever.co/beacon/15", 81, False),
                  (None, "Garnet Aerospace", "Avionics Intern", "https://job-boards.greenhouse.io/garnet/jobs/30", 84, False),
-                 (None, "Helix Semiconductor", "Hardware Intern", "https://jobs.lever.co/helix/31", 79, False),
+                 (None, "Helix Semiconductor", "Hardware Intern", "https://jobs.smartrecruiters.com/HelixSemi/31", 79, False),
                  (None, "Iris Security", "Red Team Intern", "https://jobs.ashbyhq.com/iris/32", 77, False),
                  (None, "Kestrel Defense", "Embedded Intern", "https://kestrel.icims.com/jobs/34/job", 71, True),
                  (None, "Maple Grid", "Power Systems Intern", "https://maple.example/jobs/36", 66, False)]

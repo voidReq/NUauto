@@ -544,8 +544,11 @@ def week_info(rows):
 
 def row_view(r, **extra):
     from nuauto import assist
+    # (with the homelab's assistant) an application on a job site the homelab leaves to the laptop (SmartRecruiters)
+    site = assist.laptop_site(extra.get("target")) if config.REMOTE_ASSIST else None
     return {"row": r.number, "company": r.company, "title": r.title, "url": r.url, "status": r.status,
-            "notes": r.notes, "date": r.date, "on_laptop": assist.LAPTOP_MARK in (r.notes or ""),
+            "notes": r.notes, "date": r.date, "on_laptop": assist.LAPTOP_MARK in (r.notes or "") or bool(site),
+            "laptop_site": site,
             "free_response": assist.FREE_MARK in (r.notes or ""),
             "reapply": sheet.reapplying(r), **extra}
 

@@ -99,6 +99,12 @@ COMPANY-SITE AGENT (assist.py, prompts/ASSIST_PROMPT.md)
 - Never touches a captcha: any click, typing, hover, option or key on a captcha element, or on anything inside a captcha's
   frame or box, is refused; the user solves it (on the homelab, in the browser view) | assist.CAPTCHA, parse_refs,
   captcha_target, decide | test_assist
+- (homelab, 2026-12-16) SmartRecruiters jobs are the laptop's (captchas on every application): a row whose link is there
+  never starts on the homelab, not even with Start now; a session whose browser reaches such a page is stopped by the
+  guard (continue: false) and ended (/exit, as the End menu types it), the row marked "do it on the laptop", nothing
+  submitted; never after a Submit approved in that run; the agent can't run the ending command | assist.LAPTOP_SITES,
+  laptop_site, leave_for_laptop, end_later / end_main, check_bash; remote.plan (laptop_site_why) | test_assist,
+  test_remote, test_review
 - Your own login on another address (a company's sign-in elsewhere) only after you confirm the link for that page's
   site; only one of your own logins that shares a company word with it; before that neither a sign-in nor a new account
   there | accounts.candidates_for, link, find, password_for; assist.decide (link-login -> ask), link_login_cmd |

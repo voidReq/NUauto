@@ -563,11 +563,12 @@ def append_note(ws, row_number, url, text):
 
 
 def mark_on_laptop(ws, row_number, url, why=""):
-    """An Approved / Needs Human row the homelab's assistant can't do (the site refused its browser): a mark at the end
-    of its Notes (assist.LAPTOP_MARK), so the homelab never starts it again and you see it is yours, on the laptop.
-    Nothing else changes; once there, the mark is kept."""
+    """An Approved / Needs Human row the homelab's assistant can't do (the site refused its browser; a job site it leaves
+    to the laptop, assist.LAPTOP_SITES), or an Applied one still owing its company site: a mark at the end of its Notes
+    (assist.LAPTOP_MARK), so the homelab never starts it again and you see it is yours, on the laptop. Nothing else
+    changes; once there, the mark is kept."""
     from nuauto import assist
-    _mark_end(ws, row_number, url, assist.LAPTOP_MARK, why)
+    _mark_end(ws, row_number, url, assist.LAPTOP_MARK, why, site_owed=True)
 
 
 def mark_free_response(ws, row_number, url):

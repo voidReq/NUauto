@@ -1313,9 +1313,13 @@ def hook(kind):
             json.dump(response, f)
         update_after(state, tool, "\n".join(strings(response)))
         clear_attention(d)
-        if changed:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": response,
-                                                     "updatedMCPToolOutput": response}}))
+        out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": response,
+                                      "updatedMCPToolOutput": response}} if changed else {}
+        stop = leave_for_laptop(d, state)  # (homelab) a SmartRecruiters page: the agent stops, the session ends
+        if stop:
+            out.update({"continue": False, "stopReason": stop})
+        if out:
+            print(json.dumps(out))
 
 
 def pre_hook(d, tool, inp):
@@ -1601,6 +1605,8 @@ def attention_main(kind):
             data = {}
         if kind == "clear":
             return clear_attention(d)
+        if os.path.exists(os.path.join(d, LAPTOP_FILE)):
+            return  # left for the laptop: the session is ending, it waits for nobody (leave_for_laptop)
         if kind == "notification":
             text = f"{data.get('notification_type', '')} {data.get('message', '')}".lower()
             if "permission" not in text:
@@ -2066,7 +2072,14 @@ def run_locked(number, other, row, url, where, tab, slot, slot_lock, hand=False,
     laptop = view and os.path.exists(os.path.join(d, LAPTOP_FILE))
     dropped = view and not laptop and os.path.exists(os.path.join(d, DROP_FILE))
     free = view and not laptop and not dropped and os.path.exists(os.path.join(d, FREE_FILE))
-    if laptop:  # you chose "do it on the laptop" on the review page: nothing went out here, the row is marked
+    left_by = laptop and (read_json(os.path.join(d, LAPTOP_FILE), {}) or {}).get("site")  # (not `site`: that is a Still owed row)
+    if left_by:  # the guard: its browser reached a LAPTOP_SITES page (leave_for_laptop); the row is marked here
+        log_.write(f"{where.capitalize()}: left for the laptop by itself ({left_by}: {LAPTOP_SITE_WHY}); not submitted here.")
+        mark_laptop(other, row, log_, f"{left_by}: {LAPTOP_SITE_WHY}")
+        from nuauto import daily
+        daily.discord_assistant(f"**NUauto: {row.company}**\nA {left_by} application ({LAPTOP_SITE_WHY}): the homelab ended "
+                                "its session by itself and left it for the laptop. Nothing was submitted.")
+    elif laptop:  # you chose "do it on the laptop" on the review page: nothing went out here, the row is marked
         log_.write(f"{where.capitalize()}: left for the laptop (marked in the sheet); not submitted here.")
     if dropped:  # you chose "End: drop it" on the review page: the row is Failed already (review.drop_and_end)
         log_.write(f"{where.capitalize()}: dropped on the review page (marked Failed in the sheet); not submitted.")
@@ -2149,10 +2162,27 @@ def mark_free(other, row, log_):
         log_.write(f"Could not tag it free-response in the sheet ({type(e).__name__}): add it yourself.")
 
 
+def mark_laptop(other, row, log_, why):
+    """The guard left this run for the laptop (leave_for_laptop): the row gets LAPTOP_MARK (sheet.mark_on_laptop)."""
+    from nuauto import sheet
+    try:
+        ws = sheet.open_other() if other else sheet.open_worksheet()
+        sheet.mark_on_laptop(ws, row.number, row.url, why)
+        log_.write("Marked in the sheet: do it on the laptop (the homelab won't start it again).")
+    except Exception as e:  # (no details: they may hold the sheet's own text)
+        log_.write(f"Could not mark it in the sheet ({type(e).__name__}); the homelab won't start it again all the same.")
+
+
 # At the end of a row's Notes when the homelab's browser can't do it (a site that refuses an automated browser shows it
 # a sign-in page with no way in): the homelab never starts it again; you do it on the laptop (sheet.mark_on_laptop).
 LAPTOP_MARK = "DO ON THE LAPTOP: the homelab's browser was refused"
 LAPTOP_FILE = "laptop.json"  # in a homelab run folder: you chose "do it on the laptop" (no "Did it go through?" then)
+# Job sites the homelab leaves to the laptop (2026-12-16, your request: "they all have captchas"): a row whose link is on
+# one never starts there (remote.plan), and a homelab session whose browser reaches one ends by itself, its row marked
+# LAPTOP_MARK as "End: do it on the laptop" does (leave_for_laptop). The laptop's assistant works them as any other.
+LAPTOP_SITES = {"smartrecruiters.com": "SmartRecruiters"}
+LAPTOP_SITE_WHY = "captchas on every application"  # (after the site's name: the mark's reason, the queue's)
+END_DELAY = 2  # seconds the end-laptop helper waits before /exit: Claude Code stops the agent first (continue: false)
 DROP_FILE = "dropped.json"  # in a homelab run folder: you chose "End: drop it" (the row is Failed; no "Did it go through?")
 # At the end of a row's Notes when its application wants answers in your own words (2026-11-06, your request): you ended
 # the session with "End: requires free-response" (the review page) or answered f (the terminal). The app shows the row
@@ -2178,6 +2208,71 @@ def end_answer(d, ended):
     except (OSError, ValueError, AttributeError, TypeError):
         return None
     return a if a in ("y", "n") and at >= ended - END_FRESH else None
+
+
+def laptop_site(url):
+    """The name of the LAPTOP_SITES job site this link is on ("SmartRecruiters"), or None."""
+    h = host(url or "")
+    return next((name for d, name in LAPTOP_SITES.items() if h == d or h.endswith("." + d)), None)
+
+
+def leave_for_laptop(d, state):
+    """(homelab, the PostToolUse hook) The browser is on a LAPTOP_SITES page now: the run is left for the laptop
+    (LAPTOP_FILE, with the site: no "Did it go through?", and run_locked marks the row) and ends: the agent stops at once
+    (the reason returned: Claude Code's continue: false) and a helper types /exit (end_later). None when not: the laptop,
+    a by-hand NUworks row, or a run where you approved a Submit (that one needs its answer)."""
+    import time
+    site = laptop_site(state.get("current_url"))
+    if not site or not config.IS_SERVER or state.get("hand") or approved_submit(d):
+        return None
+    path = os.path.join(d, LAPTOP_FILE)
+    if not os.path.exists(path):
+        write_private(path, {"by": "NUauto", "site": site, "at": time.time()})
+        log(d, f"LEFT FOR THE LAPTOP: a {site} page ({LAPTOP_SITE_WHY}); the session ends by itself")
+    end_later(d)
+    return (f"A {site} application: NUauto leaves it for the laptop ({LAPTOP_SITE_WHY}) and ends this session now. "
+            "Do nothing more.")
+
+
+def end_later(d):
+    """(homelab) /exit in this session's terminal in a moment, as the End menu types it, by a process of its own
+    (end_main): the hook returns first, so Claude Code has stopped the agent by then."""
+    subprocess.Popen([*answer_prefix(), "end-laptop"], env={**os.environ, STATE_ENV: d}, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def end_main():
+    """end-laptop (end_later's process; nobody reads its output): /exit in the run's terminal (review.end_session), up
+    to 3 tries until the launcher says "left for the laptop"; one such process per run at a time. What happened goes in
+    actions.log."""
+    import time
+    d = os.environ.get(STATE_ENV) or ""
+    if not os.path.exists(os.path.join(d, LAPTOP_FILE)):
+        return
+    try:
+        with open(os.path.join(d, "end_laptop.lock"), "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return  # another one is typing it
+            from nuauto import review
+            with open(os.path.join(d, "state.json")) as g:
+                s = {"state": json.load(g), "run": d}
+            for _ in range(3):
+                time.sleep(END_DELAY)
+                try:
+                    review.end_session(s)
+                except ValueError as e:  # not in tmux, or its terminal shows no assistant now (it has ended)
+                    return log(d, f"LEFT FOR THE LAPTOP: /exit not typed: {e}")
+                screen_ = review.terminal(s)  # (read once)
+                if any(m in screen_ for m in review.ENDED):
+                    return log(d, "LEFT FOR THE LAPTOP: /exit typed, the session ended")
+            log(d, "LEFT FOR THE LAPTOP: the session did not end: end it from its screen")
+            write_private(os.path.join(d, ATTENTION), {"kind": "waiting", "since": time.time(), "time": time.time(),
+                                                       "said": "Left for the laptop, but it did not end: End it here."})
+    except Exception as e:  # (never loud: nobody reads this process)
+        log(d, f"LEFT FOR THE LAPTOP: /exit not typed ({type(e).__name__}): end it from its screen")
+
 
 BROWSER_DIR = "browser"  # in the run folder: the browser tool's own output (downloads, snapshots) and the resume copy
 
@@ -2437,6 +2532,8 @@ def cli(argv):
         hook_main(argv[1])
     elif argv[:1] == ["attention"] and argv[1:2] in (["stop"], ["notification"], ["clear"]):
         attention_main(argv[1])
+    elif argv == ["end-laptop"]:  # (leave_for_laptop's helper; the agent's Bash runs only BASH_COMMANDS)
+        end_main()
     elif argv[:1] and argv[0] in BASH_COMMANDS:
         bank(argv)
     else:

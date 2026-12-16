@@ -1829,4 +1829,98 @@ assert got_["nu"]["expires"] == now_ + assist.SEED_HOURS * 3600 and "partitionKe
 assert got_["nu"]["sameSite"] == "None" and got_["sso"]["sameSite"] == "Lax"     # (None without secure: Lax)
 assert assist.nuworks_cookies({"not": "a list"}, now_) == []
 
+# (2026-12-16, your request: "they all have captchas") job sites the homelab leaves to the laptop: SmartRecruiters' hosts
+for u in ("https://jobs.smartrecruiters.com/Acme/7440000-intern", "https://careers.smartrecruiters.com/Acme",
+          "https://smartrecruiters.com/x", "https://JOBS.SmartRecruiters.com/oneclick-ui/company/Acme/publication/1"):
+    assert assist.laptop_site(u) == "SmartRecruiters", u
+for u in ("https://notsmartrecruiters.com/x", "https://smartrecruiters.com.evil.example/x", "https://jobs.lever.co/acme/1",
+          "https://example.com/smartrecruiters.com", "", None, "not a link"):
+    assert assist.laptop_site(u) is None, u
+# the homelab's guard: a browser reply on such a page stops the agent (continue: false) and leaves the run for the laptop
+# (laptop.json with the site: the launcher marks the row), then /exit in a moment (end_later)
+import fcntl  # noqa: E402
+from nuauto import review  # noqa: E402
+lap_d = tempfile.mkdtemp()
+with open(os.path.join(lap_d, "state.json"), "w") as f:
+    json.dump({**fresh(), "company": "Acme", "job_title": "T", "job_url": "https://acme.example/careers/1", "password_sites": []}, f)
+LEFT_FILE, LAP_LOG = os.path.join(lap_d, assist.LAPTOP_FILE), os.path.join(lap_d, "actions.log")
+SR_PAGE = [{"type": "text", "text": "### Page state\n- Page URL: https://jobs.smartrecruiters.com/Acme/744-intern\n- Page Title: Intern"}]
+ends, popens, typed, screens = [], [], [], []
+real_ = {"end_later": assist.end_later, "server": config.IS_SERVER, "end_session": review.end_session, "terminal": review.terminal,
+         "delay": assist.END_DELAY, "end_main": assist.end_main, "popen": subprocess.Popen}
+try:
+    assist.end_later = lambda d_: ends.append(d_)
+    os.environ[assist.STATE_ENV] = lap_d
+    config.IS_SERVER = False                                                     # the laptop: nothing happens
+    assert run_hook("post", {"tool_name": B + "browser_navigate", "tool_response": SR_PAGE}) == ""
+    assert ends == [] and not os.path.exists(LEFT_FILE)
+    config.IS_SERVER = True
+    assert run_hook("post", {"tool_name": B + "browser_snapshot", "tool_response": [{"type": "text", "text": SNAP}]}) == ""  # elsewhere
+    out_ = json.loads(run_hook("post", {"tool_name": B + "browser_click", "tool_response": SR_PAGE}))
+    assert out_["continue"] is False and "SmartRecruiters" in out_["stopReason"] and "laptop" in out_["stopReason"], out_
+    assert "hookSpecificOutput" not in out_ and ends == [lap_d]
+    left = json.load(open(LEFT_FILE))
+    assert left["site"] == "SmartRecruiters" and left["by"] == "NUauto"
+    assert "LEFT FOR THE LAPTOP: a SmartRecruiters page" in open(LAP_LOG).read()
+    # once more (told to go on anyway): stopped again and /exit asked for again; the file and the log line stay as they were
+    assert json.loads(run_hook("post", {"tool_name": B + "browser_snapshot", "tool_response": SR_PAGE}))["continue"] is False
+    assert ends == [lap_d, lap_d] and json.load(open(LEFT_FILE)) == left and open(LAP_LOG).read().count("a SmartRecruiters page") == 1
+    # while it ends, no "waiting for you" (its Stop hook may still fire): nothing written, nothing shown
+    shown_before = len(shown)
+    attention("stop", {"last_assistant_message": "ok"})
+    assert not os.path.exists(os.path.join(lap_d, assist.ATTENTION)) and len(shown) == shown_before
+    # a run where you approved a Submit (it needs its answer), or a by-hand NUworks row: left as they are
+    for extra_, approved_ in (({}, True), ({"hand": True}, False)):
+        d2 = tempfile.mkdtemp()
+        with open(os.path.join(d2, "state.json"), "w") as f:
+            json.dump({**fresh(), "company": "Acme", "password_sites": [], **extra_}, f)
+        if approved_:
+            assist.log(d2, "ALLOW mcp__browser__browser_click {}  (approved on the review page by Phone)")
+        os.environ[assist.STATE_ENV] = d2
+        assert run_hook("post", {"tool_name": B + "browser_click", "tool_response": SR_PAGE}) == "", extra_
+        assert not os.path.exists(os.path.join(d2, assist.LAPTOP_FILE)) and ends == [lap_d, lap_d], extra_
+    # end_later: the helper in a process of its own (its own session, no terminal of the hook's), the run in its env
+    assist.end_later = real_["end_later"]
+    subprocess.Popen = lambda argv, **kw: popens.append((argv, kw))
+    assist.end_later(lap_d)
+    (argv_, kw_), = popens
+    assert argv_ == [*assist.answer_prefix(), "end-laptop"] and kw_["env"][assist.STATE_ENV] == lap_d and kw_["start_new_session"]
+    assert kw_["stdin"] == kw_["stdout"] == kw_["stderr"] == subprocess.DEVNULL
+    subprocess.Popen = real_["popen"]
+    # end_main (the helper): /exit like the End menu (review.end_session) until the launcher says "left for the laptop"
+    assist.END_DELAY = 0
+    review.end_session = lambda s: typed.append((s["run"], s["state"]["company"]))
+    review.terminal = lambda s: screens.pop(0) if screens else ""
+    os.environ[assist.STATE_ENV] = lap_d
+    screens[:] = ["Other jobs row 7: left for the laptop by itself (SmartRecruiters: ...)"]
+    assist.end_main()
+    assert typed == [(lap_d, "Acme")] and "LEFT FOR THE LAPTOP: /exit typed, the session ended" in open(LAP_LOG).read(), \
+        (typed, open(LAP_LOG).read()[-600:])
+    typed.clear()
+    assist.end_main()                                                            # it never ends: 3 tries, then it says so
+    assert len(typed) == 3 and "the session did not end: end it from its screen" in open(LAP_LOG).read()
+    stuck = json.load(open(os.path.join(lap_d, assist.ATTENTION)))                 # the app shows it waiting for you
+    assert stuck["kind"] == "waiting" and "End it here" in stuck["said"], stuck
+    os.remove(os.path.join(lap_d, assist.ATTENTION))
+    typed.clear()
+    review.end_session = lambda s: (_ for _ in ()).throw(ValueError("its terminal shows bash now, not the assistant"))
+    assist.end_main()                                                            # it had ended (or no tmux): nothing typed
+    assert "/exit not typed: its terminal shows bash now" in open(LAP_LOG).read()
+    review.end_session = lambda s: typed.append(s["run"])
+    with open(os.path.join(lap_d, "end_laptop.lock"), "a") as held_:                # another helper is on it: this one waits for nobody
+        fcntl.flock(held_, fcntl.LOCK_EX)
+        assist.end_main()
+    assert typed == []
+    os.environ[assist.STATE_ENV] = d2                                            # no laptop.json: nothing
+    assist.end_main()
+    assert typed == []
+    assist.end_main = lambda: typed.append("cli")
+    assist.cli(["end-laptop"])
+    assert typed == ["cli"]
+finally:
+    assist.end_later, config.IS_SERVER, review.end_session, review.terminal = (real_["end_later"], real_["server"],
+                                                                               real_["end_session"], real_["terminal"])
+    assist.END_DELAY, assist.end_main, subprocess.Popen = real_["delay"], real_["end_main"], real_["popen"]
+blocked(fresh(), "Bash", {"command": f"{' '.join(ANSWER_CMD)} end-laptop"}, "only command allowed")  # never the agent's
+
 print("All assist (agent guard) checks passed.")

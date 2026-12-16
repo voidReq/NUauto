@@ -270,11 +270,12 @@ try:
     # the queue (remote.py's inputs faked): each row's group, what it says, whether you can start it now
     from nuauto import remote  # noqa: E402
 
-    def cand(row, host):
+    def cand(row, host, **more):
         return {"tab": "other", "row": row, "url": "https://x.example/a", "row_url": "https://x.example/a", "host": host,
-                "company": "Q Co", "title": "T", "closes": None, "match": 50}
+                "company": "Q Co", "title": "T", "closes": None, "match": 50, **more}
     real_queue = remote.queue_inputs
-    remote.queue_inputs = lambda: ([cand(7, "acme.example"), cand(9, "b.example"), cand(11, "c.example")],
+    remote.queue_inputs = lambda: ([cand(7, "acme.example"), cand(9, "b.example"), cand(11, "c.example"),
+                                    cand(13, "jobs.smartrecruiters.com", laptop_site="SmartRecruiters")],  # (left to the laptop)
                                    [{"tab": "other", "row": 7, "host": "acme.example"}],           # slot 1's session (row 7)
                                    [{"tab": "other", "row": 9, "host": "b.example"}], {}, 2, None)  # the laptop's claim on row 9
     real_claims, real_start, real_record = remote.live_claims, remote.start, remote.record_started
@@ -291,6 +292,8 @@ try:
         assert [k for k, r_ in rows.items() if r_["start"]] == ["other-11"] and rows["other-11"]["group"] in ("next", "ready")
         assert q["free"] == 2 and [g["key"] for g in q["groups"]][0] == "running" and q["hours"] == list(remote.hours())
         assert [rows[k]["order"] for k in ("other-7", "other-9", "other-11")] == [0, 1, 2]
+        assert rows["other-13"]["group"] == "laptop" and rows["other-13"]["start"] is False      # a SmartRecruiters job
+        assert rows["other-13"]["text"] == remote.laptop_site_why("SmartRecruiters"), rows["other-13"]
 
         # Start now: only a row that can start; the answer says why not (HTTP 409); the paired device's name goes in the log
         def start_now(row, tab="other", cookie=KEY, **kw):
@@ -300,9 +303,10 @@ try:
         assert r[0] == 200 and J(r)["started"] is True and J(r)["message"].startswith("Started Q Co"), r[2]
         assert started == [("other", 11)] and recorded == [(11, False)]
         assert "Phone started other row 11 (Q Co)" in open(os.path.join(config.LOGS_DIR, "review.log")).read()
-        for row_ in (7, 9):                                                                   # a session / the laptop has it
+        for row_ in (7, 9, 13):                                                # a session / the laptop has it / left to the laptop
             r = start_now(row_)
             assert r[0] == 409 and J(r)["error"].startswith("Not started:"), (row_, r[2])
+        assert "SmartRecruiters job: do it on the laptop" in J(start_now(13))["error"]
         r = start_now(99)
         assert r[0] == 409 and "not in the queue" in J(r)["error"]
         r = start_now(11, tab="jobs")                                                         # the other tab has no row 11
