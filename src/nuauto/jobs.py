@@ -1018,6 +1018,9 @@ def rank_text(r):
         f" {'-' if n < 0 else '+'} {abs(n)}{label}" for n, label in parts[1:])
 
 
+ORDER_GENERIC = "by score (taste counts once you have 5 yes and 5 no)"  # Review says it once, not on every card
+
+
 def order_text(r, why):
     """Why a job sits where it does in Review. why: urgent | proposed | pool | rate."""
     if why == "urgent":
@@ -1031,7 +1034,7 @@ def order_text(r, why):
     if "taste" in r:
         taste = round(r["taste"] * 100)
         return f"half score, half taste: ({r['rank']} + {taste}) / 2 = {(r['rank'] + taste) / 2:g}"
-    return "by score (taste counts once you have 5 yes and 5 no)"
+    return ORDER_GENERIC
 
 
 def pool_entry(i, d, score, cat, threshold, flags, listed=None, today=None):
