@@ -244,13 +244,27 @@ def check_remote_assist():
         say("FAIL", "no Playwright Firefox for the assistant's browser: npx -y -p @playwright/mcp@0.0.82 playwright install firefox")
     try:
         with open(os.path.expanduser("~/.claude.json")) as f:
-            trusted = (json.load(f).get("projects", {}).get(os.path.realpath(config.STATE_DIR)) or {}).get("hasTrustDialogAccepted")
-    except (OSError, ValueError):
-        trusted = None
-    if not trusted:
+            projects = json.load(f).get("projects") or {}
+    except (OSError, ValueError, AttributeError):
+        projects = {}
+
+    def trusted(folder):  # trusting a folder covers everything below it (Claude Code's own rule)
+        path = os.path.realpath(folder)
+        while True:
+            if isinstance(projects, dict) and (projects.get(path) or {}).get("hasTrustDialogAccepted"):
+                return True
+            if os.path.dirname(path) == path:
+                return False
+            path = os.path.dirname(path)
+    fix = "(the laptop's Settings > Homelab > Log in to Claude there)"
+    if not trusted(config.STATE_DIR):
         say("WARN", f"Claude Code may ask whether to trust {config.STATE_DIR} at the first session (NUauto's page "
-                    f"can't answer that): once, ssh -t homelab 'cd {config.STATE_DIR} && claude', then /exit "
-                    "(the laptop's Settings > Homelab > Log in to Claude there)")
+                    f"can't answer that): once, ssh -t homelab 'cd {config.STATE_DIR} && claude', then /exit {fix}")
+    # The sessions add your writeups' copy (--add-dir): Claude Code asks about it at every session until it is trusted.
+    notes = getattr(config, "NOTES_COPY_DIR", os.path.expanduser("~/nuauto-notes"))
+    if config.ASSIST_WRITEUPS and not trusted(notes):
+        say("WARN", f"Claude Code asks whether to trust your writeups' copy ({notes}) at every assistant session, "
+                    f"and waits there: once, ssh -t homelab 'cd {notes} && claude', then /exit {fix}")
 
 
 def check_remote_app():
