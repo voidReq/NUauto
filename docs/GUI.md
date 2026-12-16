@@ -245,7 +245,8 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  homelab's page (2026-10-22, my request: it was one long page). A health poll redraws only Status's list
                  of checks, never a form being typed in.
                  Status: every health check (Run all checks now); Logins (Google, NUworks with Check now, Claude Code, and
-                 Gmail: the read-only login for the assistant's email codes, with a link to turn the Gmail API on).
+                 Gmail: the read-only login for the assistant's email codes and your job alert emails, with a link to
+                 turn the Gmail API on).
                  Jobs: What you're looking for (Setup's preferences step, the same form and save: term, year, match bars,
                  kinds of work with their bonuses and lower bars, new / Featured posting bonuses, tags; saving rebuilds
                  the pool); Co-op updates (local_config "coop_updates", on unless false; config.coop_updates): Turn
@@ -253,7 +254,9 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  docs/DEPLOY.md); off, the New jobs check is off too; Summer internships
                  (optional; local_config "internships", docs/PIPELINE.md): on / off, the term as the lists name it (a new
                  year's term moves Simplify's and vanshb03's addresses with it; zshah101's stays as it is), the match % to enter the pool (empty: the co-ops' bar),
-                 each list's address (empty: not read).
+                 each list's address (empty: not read), and Job alert emails (local_config "internships" "alerts", on
+                 unless false; its chip says "needs Gmail" without the Gmail login): your LinkedIn and Handshake alerts
+                 add internships too (alerts.py).
                  Applying: "Applying on NUworks": applications per week (the weekly cap, 1 to sheet.MAX_PER_WEEK_CEILING =
                  30), week start, the resume NUauto picks (resume label), a link to your sheet (another sheet: Setup); Your
                  files (the resume and the transcript: YOUR FILES).

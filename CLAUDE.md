@@ -275,7 +275,7 @@ nuauto update          # check NUworks for new jobs now (runs on the homelab, th
 nuauto status          # Approved rows + weekly count (also pushes code to the homelab, unless deploy_from_git)
 nuauto login           # manual SSO login; close the window when done
 nuauto login google    # Google Sheets login, every 7 days (Discord warns the day before); renews the Gmail one too
-nuauto login gmail     # read-only Gmail login for the agent's email codes (once; then renewed with login google)
+nuauto login gmail     # read-only Gmail login for the agent's email codes and the job alert emails (once; then renewed with login google)
 nuauto test            # all offline tests
 nuauto doctor [--json] # health check: laptop, homelab, Mark-done page (read-only)
 nuauto deploy          # homelab: deploy GitHub's main now (laptop: starts it there); the timer does it every 5 min
@@ -303,7 +303,7 @@ nuauto sheet reapply <row>... [--undo]   # Applied NUworks rows: Apply withdraws
 nuauto answers list    # answer bank; edit with: nvim local/answers.json
 nuauto setup-sheet format          # restyle the sheet (formatting only, safe to re-run)
 nuauto jobs stats | pool | suggest 5
-nuauto intern update [--here] | approve | rate | stats | pool   # Summer internships (Simplify's + vanshb03's lists); approve -> Other jobs tab
+nuauto intern update [--here] | approve | rate | stats | pool | alerts [days]   # Summer internships (the three lists + my LinkedIn/Handshake alert emails); approve -> Other jobs tab
 nuauto intern fetch <url> [--browser]                 # read one posting from its job site now (nothing saved)
 nuauto daily [weekly] / nuauto web # what the homelab's timers run / nuauto-web (Mark-done page; NUauto's page on :8766 with remote_app)
 python -m nuauto.<module> ...      # any module's own command line (same as the nuauto tools)

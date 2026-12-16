@@ -51,11 +51,18 @@ Job pool
                   (what NUworks says about sent rows -> data/applications.json; application_answer(): applied, and the
                   job's hiring stage tracked across checks).
   fields.py       per-field starting preferences (the wizard's "What do you study?").
-  intern.py       Summer internships (Simplify's, vanshb03's and zshah101's lists, one job on several kept once): the
+  intern.py       Summer internships (Simplify's, vanshb03's and zshah101's lists, and your job alert emails via
+                  alerts.py; one job on several kept once): the
                   second pool, built like jobs.py (refresh, triage, fetch, redate, score, category, build_pool); approve() ->
                   manage.add("other"); update(), review_queue(), closing_dates(), stats(). Short links -> the posting's
                   own (real_links, real_url; used by assist.other_target). Data in data/intern/.
-  postings.py     reads one posting from a company's own job site, no login; public addresses only (allowed_host).
+  postings.py     reads one posting from a company's own job site, no login; public addresses only (allowed_host),
+                  never LinkedIn or Handshake (never_read); Client.post_json for job lists searched by POST.
+  alerts.py       your LinkedIn / Handshake job alert emails (read-only Gmail, mail.session): kind(), jobs_in() (cards,
+                  view_cards + tail_fields, fields, handshake_cards), what() / season(); each internship looked up on
+                  the lists (by_company) and the company's job site (find: boards_for in zshah101's registry, guesses,
+                  board_request / board_jobs, best_match: level, near); update() -> the listings intern.refresh merges
+                  ("linkedin" / "handshake"); check() = `nuauto intern alerts`.
   daily.py        what the homelab timers run. main() -> scan() (via step()), applications(), reminders() (the morning
                   message: morning(), its lines; record_hand_applications()), internships(); run_claude(); messages:
                   notify() / discord(), alert() (a problem, once a day each), later() (a line for the next morning).
@@ -70,7 +77,8 @@ Company-site agent
                   homelab's NUworks side by itself); slot / site / row locks; Bank (which answer file a run uses).
   accounts.py     the job-site logins the agent makes: site(), password_for() (placeholders), never(), candidates_for(),
                   export() / to_bitwarden(), import_own().
-  mail.py         read-only Gmail: lookup() (pick, find_code, find_link), login(), ready() / days_left().
+  mail.py         read-only Gmail: lookup() (pick, find_code, find_link), login(), ready() / days_left(); session()
+                  also serves alerts.py (the job alert senders' mail only).
   workday.py      `nuauto workday`: your statuses on each company's Workday Candidate Home (read-only), with the saved
                   logins: logins() (home_url, may_sign_in), check_site() (sign_in, read_table, entry, kind), offers()
                   (which_job, which_row): rejections tied to one sent row, marked Rejected after your y.
@@ -164,7 +172,8 @@ STATE ON DISK (STATE_DIR = repo root; app-data folder when packaged; a temp fold
           category_sets.json, pool.json, details/<id>.json (jobs.py); scans.json, last_run.json, later.json, told.json
           (daily.py);
           applications.json (jobs.check_applications); ratings.json (jobs.set_rating, merged between machines);
-          intern/ (intern.py: listings, source, failed, unread, triage, scores, categories, pool, details/, update.lock).
+          intern/ (intern.py: listings, source, failed, unread, triage, scores, categories, pool, details/, update.lock;
+          alerts.py: alerts.json = the alert emails read and their jobs, companies.json = zshah101's job board registry).
   work/   Claude's batches: <kind>_in_NNN.json / <kind>_out_NNN.json, resume.txt (jobs.py writes the inputs, the claude
           subprocess the outputs); apply_queue_<id>.json (gui); deploy/ (deploy.py).
   logs/   browser.RunLog: <stamp>_<label>/ per run (actions.log + screenshots; labels row<N>, row<N>_nuworks_side, login,
@@ -233,6 +242,11 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_assist    the agent's guard, answer bank, slots, passwords, uploads, by-hand rows
   test_accounts  accounts.py: sites, Bitwarden export / import of your own logins
   test_mail      mail.py: Gmail's format, which mail counts, the `email` command
+  test_alerts    alerts.py: which mail is an alert, reading LinkedIn's (its real layout) and Handshake's (job cards,
+                 tracked links; forwarded, Safe Links, classes dropped) jobs, the companies' job lists and the matching
+                 posting (titles and places as job sites write them), the lists first, Gmail -> listings (no login,
+                 another inbox), the alerts in intern.py (merge, dedupe: an unreadable alert job never hides a list's,
+                 unread at once, the season flag, refresh), postings' LinkedIn / Handshake block
   test_workday   workday.py: Candidate Home's address, statuses, where a password may go, row matching (no browser)
   test_remote    remote.py: queue, claims, nuworks_turn, assist.run's claim step; Today's internship items (gui.intern_todo, gui.focus)
   test_review    review.py and the homelab app's handler rules, sessions' backend

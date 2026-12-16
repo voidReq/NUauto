@@ -2330,8 +2330,8 @@ def settings_put(body):
 
 
 def internships_setting(v):
-    """local_config "internships" from Settings / setup ({"on", "term", "threshold", "lists"}; docs/PIPELINE.md): off =
-    false; on = what was saved, with these changes (the per-run limits stay as they were)."""
+    """local_config "internships" from Settings / setup ({"on", "term", "threshold", "lists", "alerts"}; docs/PIPELINE.md):
+    off = false; on = what was saved, with these changes (the per-run limits stay as they were)."""
     from nuauto import intern
     if not isinstance(v, dict) or not isinstance(v.get("on"), bool):
         raise Refused("Summer internships: on or off, then the term, the bar and the lists.")
@@ -2352,6 +2352,10 @@ def internships_setting(v):
             new["threshold"] = int(t)
         else:
             raise Refused("The bar is a match % from 1 to 100, or empty for your co-ops' bar.")
+    if "alerts" in v:  # your job alert emails (alerts.py)
+        if not isinstance(v["alerts"], bool):
+            raise Refused("Job alert emails: on or off.")
+        new["alerts"] = v["alerts"]
     if "lists" in v:
         lists = v["lists"]
         if not isinstance(lists, dict) or not set(lists) <= set(intern.NAMES):
