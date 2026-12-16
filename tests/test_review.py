@@ -563,7 +563,7 @@ try:
     sheet.open_other, sheet.open_worksheet = fake_open("other"), fake_open("jobs")
     review.type_into = fake_type
     real_end = review.end_session
-    review.end_session = lambda sess: fake_type(sess, "/exit")  # (End session types /exit itself, with its pause and retry)
+    review.end_session = lambda sess, **_: fake_type(sess, "/exit")  # (End session types /exit itself, with its pause and retry)
     try:
         # which state each one is in decides what the screen offers (its buttons) and what a tap does
         for kind, approval_on, word in (("waiting", False, "waiting"), ("finish", False, "finish"), ("approve", False, "prompt"),
@@ -793,7 +793,7 @@ try:
         # launcher takes it instead of asking "Did it go through?"), then answered; the sheet is the launcher's, not touched
         end_file = os.path.join(run, assist.END_FILE)
         ended_with = []
-        review.end_session = lambda sess: ended_with.append(assist.end_answer(sess["run"], time.time()))
+        review.end_session = lambda sess, **_: ended_with.append(assist.end_answer(sess["run"], time.time()))
         for do, a, says in (("end_yes", "y", "is marked Applied."), ("end_no", "n", "left as it was")):
             reset("waiting")
             ended_with.clear()
@@ -827,14 +827,14 @@ try:
         r = J(tap({"do": "end_yes"}))
         assert typed_laptop == [(1, "y", False)] and r["closing"] is True and not os.path.exists(end_file), (typed_laptop, r)
         # /exit could not be typed (no tmux, the run is over): the answer file goes again, so a run never reads a stale one
-        def no_tmux(sess):
+        def no_tmux(sess, **_):
             raise ValueError("this session is not in a tmux session")
         review.end_session = no_tmux
         reset("waiting")
         r = J(tap({"do": "end_yes"}))
         assert r["message"].startswith("Could not do that") and not os.path.exists(end_file), r
         assert assist.read_json(os.path.join(run, assist.ATTENTION))["kind"] == "waiting"
-        review.end_session = lambda sess: fake_type(sess, "/exit")
+        review.end_session = lambda sess, **_: fake_type(sess, "/exit")
         # an unpaired device: nothing
         reset("waiting")
         assert tap({"do": "end_yes"}, cookie=None)[0] == 403 and not os.path.exists(end_file)
@@ -1178,5 +1178,36 @@ try:
     assert not review.still_typed({}, "y")                                 # no Claude Code prompt: nothing to resend
 finally:
     review.terminal = real_terminal
+
+# (2026-12-16) End from a session's screen answers once /exit is typed: the pause, the Enter and the check go on behind
+# (it waited up to 5 s for them); a terminal that shows no assistant still says so at once, and nothing is typed there
+real_tmux, real_terminal = review._tmux, review.terminal
+try:
+    sent, pane = [], "0 claude"
+
+    def fake_tmux(*args, input_=None):
+        if args[0] == "display-message":
+            return subprocess.CompletedProcess(args, 0, pane + "\n", "")
+        sent.append(args[-1])
+        return subprocess.CompletedProcess(args, 0, "", "")
+    review._tmux = fake_tmux
+    review.terminal = lambda s: "Did you press Submit" if "Enter" in sent else ""
+    sess = {"state": {"tmux_pane": "%3"}}
+    t0 = time.time()
+    review.end_session(sess, background=True)
+    assert time.time() - t0 < 0.5 and sent == ["/exit"], sent                # back at once: /exit typed, no Enter yet
+    for _ in range(60):
+        if "Enter" in sent:
+            break
+        time.sleep(0.05)
+    assert sent == ["/exit", "Enter"], sent                                   # the Enter came behind (once: it ended)
+    pane, sent[:] = "0 bash", []
+    try:
+        review.end_session(sess, background=True)
+        raise AssertionError("typed into a shell")
+    except ValueError:
+        assert sent == []
+finally:
+    review._tmux, review.terminal = real_tmux, real_terminal
 
 print("All review checks passed.")

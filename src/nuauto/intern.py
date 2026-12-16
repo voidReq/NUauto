@@ -1048,12 +1048,30 @@ def proposed_rows(rows):
     return {real_url(r.url): r.number for r in rows or [] if r.url and r.status == "Proposed"}
 
 
-def ranked_pool(ratings, other_rows, nuworks_rows=()):
+_POOL = {}  # pool_key -> (details, the pool built from them): kept while what it is made from stays the same
+
+
+def pool_for(pool_key=None):
+    """(details, build_pool's pool). pool_key (the GUI's: data/ and your settings as they are, today): the pool made last
+    with that key, as copies (building it takes 2-3 s, and Review's list is made again whenever a sheet row changes,
+    e.g. each time an assistant session ends; the pool itself doesn't depend on the sheet)."""
+    if pool_key is not None and pool_key in _POOL:
+        details, pool = _POOL[pool_key]
+    else:
+        details = load_details()
+        pool = build_pool(details=details)
+        if pool_key is not None:
+            _POOL.clear()
+            _POOL[pool_key] = (details, pool)
+    return details, [{**r, "flags": list(r["flags"])} for r in pool]
+
+
+def ranked_pool(ratings, other_rows, nuworks_rows=(), pool_key=None):
     """The pool, ordered like the co-ops' (jobs.ranked_pool): by score until the taste model can train, then half
-    score, half taste. The model learns from your co-op and internship decisions together. Returns (pool, trained)."""
+    score, half taste. The model learns from your co-op and internship decisions together. Returns (pool, trained).
+    pool_key: pool_for's."""
     from nuauto import sheet
-    details = load_details()
-    pool = build_pool(details=details)
+    details, pool = pool_for(pool_key)
     every = {**jobs.load_details(), **details}
     labels = jobs.my_labels(every, ratings, nuworks_rows)
     by_url = {d.get("url"): i for i, d in details.items()}
@@ -1069,13 +1087,13 @@ def ranked_pool(ratings, other_rows, nuworks_rows=()):
     return pool, taste is not None
 
 
-def review_queue(mode, ratings, other_rows, nuworks_rows=(), today=None):
+def review_queue(mode, ratings, other_rows, nuworks_rows=(), today=None, pool_key=None):
     """What Review shows for internships, as (todo, urgent), like jobs.review_queue. approve: pool jobs not in the
     Other jobs tab and not rated no (closing within a week first, when the posting says when), then the ones that
     could not be read. rate: unrated pool jobs, in rating order. A copy's row or rating (copies: the same job on another
     list, or another opening of it) counts for the one shown, so one job is never offered twice."""
     in_sheet, proposed = sheet_urls(other_rows), proposed_rows(other_rows)
-    pool, _ = ranked_pool(ratings, other_rows, nuworks_rows)
+    pool, _ = ranked_pool(ratings, other_rows, nuworks_rows, pool_key)
     alias = copies(load("listings.json", {}))
     links = lambda r: [r["url"]] + [real_url(c["url"]) for c in alias.get(r["id"], [])]  # noqa: E731
     ids = lambda r: [r["id"]] + [c["id"] for c in alias.get(r["id"], [])]  # noqa: E731

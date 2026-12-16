@@ -187,7 +187,10 @@ AN ASSISTANT'S SCREEN (#/assistant/<slot> in the homelab's app; review.view / ac
                     NUworks job's NUworks side then goes by itself; a Still owed row: its company site done), End: not
                     submitted (= No), End: requires free-response (above), End: do it on the laptop, End: drop it.
                     The first two write the answer in the run folder (assist.END_FILE, review.end_with) before /exit;
-                    if /exit can't be typed the file goes again and nothing changes.
+                    if /exit can't be typed the file goes again and nothing changes. Every End answers once /exit is
+                    typed (its Enter and the check that it ended go on behind: review.end_session background); the
+                    screen goes back to the list, where the session is gone at once (End: do it on the laptop too, since
+                    2026-12-16).
                     End: drop it (a posting that has closed, a duplicate, a bad location; 2026-11-04, my request): the
                     row becomes Failed through sheet.drop with the reason (like Drop in Apply), dropped.json
                     (assist.DROP_FILE) keeps the run from asking "Did it go through?", then /exit; back to the list.
@@ -283,8 +286,9 @@ THE LAPTOP'S LINK (link.py, 2026-10-15, my request: "as much support and smooth 
   page only ever talks to the laptop's server (/api/homelab/...). What the homelab's page refuses, it refuses here too,
   with the same words: the same rules, checked in one place.
 - Linked, the laptop's app also: reads the homelab's sessions, queue and running task through it every 20 s
-  (gui.LINK_EVERY; ssh every 60 s without it; every 3 s for 45 s after a start or an answer there, gui.homelab_soon, so
-  a new session shows at once and its row's button says "Starting..." until it does); opens a homelab session's screen
+  (gui.LINK_EVERY, one cheap request: GET /api/assistants; ssh every 60 s without it; every second through the link,
+  every 3 s over ssh, for 45 s after a start or an answer there, gui.homelab_soon, so a new session shows at once and
+  its row's button says "Starting..." until it does; one you end from its screen leaves the lists at once, gui.closing_hide); opens a homelab session's screen
   inside this window (#/assistant/h<slot>: approve its Submit, reply, end it); shows each company-site row's place in the
   homelab's queue, with "Start on the homelab" next to "Start here" (greyed out with the queue's reason when it can't
   start there now); Apply's "Run on: This computer / The homelab" (the homelab's page runs Apply on its virtual screen,

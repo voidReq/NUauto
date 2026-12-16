@@ -248,7 +248,7 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
                  another inbox), the alerts in intern.py (merge, dedupe: an unreadable alert job never hides a list's,
                  unread at once, the season flag, refresh), postings' LinkedIn / Handshake block
   test_workday   workday.py: Candidate Home's address, statuses, where a password may go, row matching (no browser)
-  test_remote    remote.py: queue, claims, nuworks_turn, assist.run's claim step; Today's internship items (gui.intern_todo, gui.focus)
+  test_remote    remote.py: queue, claims, nuworks_turn, assist.run's claim step; Today's internship items (gui.intern_todo, gui.focus); the homelab read, /api/assistants, sessions_ended, closing_hide
   test_review    review.py and the homelab app's handler rules, sessions' backend
   test_screen    screen.py commands, address rules; one real start / stop where Xvfb etc. are installed
   test_share     answer banks, settings, logins both machines share (sync.share)

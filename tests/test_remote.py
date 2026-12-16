@@ -1166,6 +1166,91 @@ try:
 finally:
     assist.sessions = real_assist_sessions
 
+# ---- (2026-12-16) starting a session felt slow, and ending one: a session you end from its screen leaves the lists at
+# once (closing_hide), here and on the laptop; only a session that ENDED makes the sheet be read again (one that starts
+# or waits for you changes no row), twice (its launcher writes the row a moment after it leaves the lists) and once more
+# when it lets its slot go; /api/assistants is the cheap read the Apply screen and the laptop's link use
+real = (assist.sessions, gui.reread_sheet, gui.homelab_assistants, gui.APP.seen_assistants, dict(gui._homelab), gui.queue_info,
+        config.REMOTE_ASSIST)
+real_flags = (config.IS_SERVER, config.DEMO, gui.VIEW, config.REMOTE_APP)
+try:
+    config.REMOTE_ASSIST = True
+    held = [{"slot": 1, "tab": "other", "row": 6, "run": "/r/6"}, {"slot": 2, "tab": "jobs", "row": 4, "run": "/r/4"}]
+    assist.sessions = lambda: [dict(s) for s in held]
+    gui.homelab_assistants = lambda: []
+    gui._homelab["running"] = None
+    rereads = []
+    gui.reread_sheet = lambda delay=0: rereads.append(delay)
+    gui.APP.seen_assistants = None
+
+    def tick():
+        now_ = gui.assistants()["sessions"]
+        gui.sessions_ended(now_, [])
+        return [s["slot"] for s in now_]
+    assert tick() == [1, 2] and rereads == []                                 # the first look: nothing to compare with
+    held.append({"slot": 3, "tab": "other", "row": 9, "run": "/r/9"})
+    assert tick() == [1, 2, 3] and rereads == []                              # one started: no sheet read
+    held[0]["attention"] = {"kind": "waiting"}
+    assert tick() == [1, 2, 3] and rereads == []                              # one waits for you: no sheet read
+    gui.closing_hide("/r/4")                                                  # you ended slot 2 from its screen
+    assert tick() == [1, 3] and rereads == [0, gui.REREAD_AFTER]               # out of the lists now; read now and again soon
+    assert tick() == [1, 3] and rereads == [0, gui.REREAD_AFTER]               # (still closing: nothing new)
+    del held[1]                                                               # it let its slot go: read once more
+    assert tick() == [1, 3] and rereads == [0, gui.REREAD_AFTER, 0]
+    gui._closing.clear()
+    # the laptop: the homelab's sessions through the link, the closing one left out at once
+    gui.homelab_assistants = real[2]
+    gui._homelab.update(sessions=[{"slot": 1, "tab": "other", "row": 7, "run": "/h/7"}], at=time.time(), busy=False)
+    config.IS_SERVER, config.DEMO, gui.VIEW, config.REMOTE_APP = False, False, False, True
+    assert [s["row"] for s in gui.homelab_assistants()] == [7]
+    gui.closing_hide("/h/7")
+    assert gui.homelab_assistants() == []
+    gui._closing.clear()
+    # /api/assistants: the sessions, the queue, the running task, every session holding a slot (closing ones too)
+    gui.queue_info = lambda fresh=False, wait=True: {"rows": {}, "waited": wait}
+    gui.REMOTE = True
+    gui.closing_hide("/r/9")
+    got = gui.assistants_get()
+    assert [s["slot"] for s in got["sessions"]] == [1] and got["running"] == ["other-6", "other-9"]
+    assert got["queue"] == {"rows": {}, "waited": False} and "task" in got and "commit" in got   # never waits on Google for the queue
+    gui._closing.clear()
+finally:
+    gui.REMOTE = False
+    (assist.sessions, gui.reread_sheet, gui.homelab_assistants, gui.APP.seen_assistants, _homelab, gui.queue_info,
+     config.REMOTE_ASSIST) = real
+    config.IS_SERVER, config.DEMO, gui.VIEW, config.REMOTE_APP = real_flags
+    gui._homelab.clear()
+    gui._homelab.update(_homelab)
+
+# the queue for the laptop's frequent reads: an old view at once, a new one read behind it (the first is waited for)
+real_qv = review.queue_view
+try:
+    config.REMOTE_ASSIST = True
+    views, slow = [], threading.Event()
+
+    def view():
+        if views:
+            slow.wait(5)
+        views.append(1)
+        return {"rows": {}, "n": len(views)}
+    review.queue_view = view
+    gui._queue.update(at=0.0, data=None, busy=False)
+    assert gui.queue_info(wait=False) == {"rows": {}, "n": 1}                  # nothing yet: waited for
+    gui._queue["at"] -= gui.QUEUE_FOR + 1
+    assert gui.queue_info(wait=False) == {"rows": {}, "n": 1}                  # old: comes at once...
+    assert gui._queue["busy"] and gui.queue_info(wait=False) == {"rows": {}, "n": 1} and len(views) == 1  # (one read behind)
+    slow.set()
+    for _ in range(100):
+        if not gui._queue["busy"]:
+            break
+        time.sleep(0.02)
+    assert gui.queue_info(wait=False) == {"rows": {}, "n": 2} and len(views) == 2   # ...and the new one was read behind it
+    gui._queue["at"] -= gui.QUEUE_FOR + 1
+    assert gui.queue_info() == {"rows": {}, "n": 3}                            # the lists' own reads still wait
+finally:
+    review.queue_view = real_qv
+    gui._queue.update(at=0.0, data=None, busy=False)
+
 # ---- the GUI's Homelab assistants card: the review page's address, Pair this computer, the browser tool's screenshots
 real_flags = (gui.VIEW, config.DEMO, config.REMOTE_ASSIST, config.IS_SERVER)
 real_local = config.LOCAL
