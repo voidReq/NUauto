@@ -12,10 +12,16 @@ gui.py serves it in REMOTE mode (nuauto-web on the homelab, and the demo homelab
   POST /api/glasses/voice?slot=&key=[&clip=][&rate=]       a clip from the glasses' microphone (raw 16-bit PCM) ->
                                                            {"go": "reply/..."}: what Whisper heard, to read and Send
                                                            (voice.py; docs/GLASSES.md, VOICE)
+  POST /api/glasses/widget {"token"}                       the Dashboard widget's text (the Even app asks every
+                                                           minute: its token, never the key; docs/GLASSES.md, WIDGET)
+  POST /api/glasses/notify {"receivedIds"}                 Even's notification poll: what waits on you, one at a time
+                                                           (X-EvenHub-Recipient-Id, linked by the widget's requests)
 
 The glasses are another site (the Even app's page), so no cookie: they send their key as "Authorization: Bearer <key>",
 a device of kind "glasses" (review.pair), good only on /api/glasses/* (a browser's cookie is not taken there). CORS is
-answered for these routes only (gui.Handler.do_OPTIONS).
+answered for these routes only (gui.Handler.do_OPTIONS). The widget and notification requests come from the Even app
+itself (not its page): a widget token (review.widget_token, read-only) and Even's recipient id instead of the key.
+Through Tailscale HTTPS (`tailscale serve`), these routes also take this machine's Tailscale name as Host (host_ok).
 
 A screen: {"id", "title", "kind": "menu" | "deck" | "text", "items" (menu), "cards" (deck: {"id", "title", "text",
 "actions"}), "text" and "actions" (text), "hold" (text: an action taken by holding the ring for 1 s, never by a tap),
@@ -47,7 +53,7 @@ import sys
 import threading
 import time
 import unicodedata
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from nuauto import config
 from nuauto import voice
@@ -68,10 +74,21 @@ DEMO_PORT = 8767     # `glasses dev --demo`: the demo homelab page on this compu
 DEV_PORT = 5173      # `glasses dev`: the plugin's dev server (Vite), for the Even app's Scan QR
 SIM_PORT = 9898      # `glasses sim`: the simulator's automation API (screenshots, input, console)
 GLASSES_DIR = os.path.join(config.PROJECT_DIR, "glasses")  # the plugin's source (a source checkout only)
+WIDGET_DIR = os.path.join(GLASSES_DIR, "widget")  # its Dashboard widget: layout, manifest (example addresses), fixture
+HTTPS_TIMEOUT = 8    # `glasses build`: how long the homelab's page through Tailscale HTTPS may take to answer
 CLIP_KEEP_S = 1800   # a written-down answer waits this long for its Send
 VOICE_MAX_BODY = voice.MAX_SECONDS * 48000 * 2 + 4096  # a clip's bytes: 60 s, even at a rate 3x the glasses' 16 kHz
 CLIPS_MAX = 20
 TALK_STATES = ("waiting", "working")  # a session you can say something to (not while a Submit or its terminal asks)
+START_POLL = 20      # the Start screens: the queue is read again after 20 s (gui.QUEUE_FOR)
+HOME_QUEUE_S = 180   # the home screen's "n ready": the queue (two sheet reads) read again behind it at most every 3 min
+WIDGET_QUEUE_S = 300  # the widget's "Start: n ready" only from a queue read in the last 5 minutes (it reads none)
+WIDGET_MAX = 500     # characters (plain ASCII: bytes) in one widget box: Even takes 512 on a refresh
+WIDGET_LINE = 30     # a line in the card's 352 px (the glasses' font at 20 px; longer ones wrap, and push lines out)
+SIDE_LINE = 19       # in the expanded view's right column (214 px)
+WIDGET_SHEET_S = 300  # the widget asks every minute: the sheet is read again for it at most every 5 minutes
+NOTIFY_KEEP = 512    # acknowledged notification ids kept per recipient (Even's phone also drops its last 256 repeats)
+RECIPIENT = re.compile(r"[A-Za-z0-9._:-]{8,200}")  # Even's recipient id, as it may look (an opaque routing key)
 REASONS = (("closed", "It has closed"), ("duplicate", "A duplicate"), ("location", "Bad location"),
            ("other", "Another reason"))
 
@@ -169,6 +186,12 @@ def screen(sid, q=None):
         out = {"submit": submit, "drop": drop}[name](*rest.split("/"))
     elif name == "reply" and re.fullmatch(r"[1-9]/[0-9a-f]{16}/[0-9a-f]{12}", rest):
         out = reply(*rest.split("/"))
+    elif sid == "start":
+        out = start_list()
+    elif sid == "start/why":
+        out = start_why()
+    elif name == "start" and re.fullmatch(r"(jobs|other)-[1-9][0-9]{0,5}", rest):
+        out = start_row(rest)
     elif sid == "run":
         out = run()
     elif sid == "ping":  # (only the attention line: what screens that don't poll themselves read now and then)
@@ -208,6 +231,10 @@ def home():
     interns = {"label": f"Review internships ({ii.get('review', 0)})", "go": "review/intern"} if ii.get("on") else None
     pair = [interns, coops] if st.get("focus") == "intern" else [coops, interns]
     items += [x for x in pair if x and (x is interns or st.get("coop_updates", True))]
+    if gui.REMOTE and config.REMOTE_ASSIST:
+        q = queue_soon()
+        ready = sum(1 for r in q["rows"].values() if r.get("start")) if q else None
+        items.append({"label": "Start an assistant" + (f" ({ready} ready)" if ready is not None else ""), "go": "start"})
     if task:
         items.append({"label": task_line(task), "go": "run"})
     items += [{"label": "Today", "go": "today"}, {"label": "Refresh", "act": {"do": "refresh"}}]
@@ -732,6 +759,10 @@ def act(body):
         return {"toast": "Undone."}
     if do == "session":
         return session_act(body)
+    if do == "start":
+        return start_act(body)
+    if do == "widget":  # the app keeps it where the Even app's widget reads it (store.ts WIDGET)
+        return {"token": _review().widget_token(gui.REQUEST.device["hash"])}
     if do == "run_answer":
         t = gui.APP.task
         q = t.question if t and t.id == body.get("task") and t.state == "running" else None
@@ -837,6 +868,258 @@ def note_origin(device, origin):
         _review()._log(f"glasses {(device or {}).get('name', '?')}: requests come from origin {origin or '(none)'}")
 
 
+# ---------------------------------------------------------------- starting an assistant (the homelab's queue)
+
+BACK = {"label": "Back", "local": "back"}
+_queue_reading = threading.Lock()
+
+
+def queue_soon(max_age=HOME_QUEUE_S, read=True):
+    """The homelab's queue as last read (gui._queue: review.queue_view, two sheet reads), without waiting: read again
+    behind it when older than max_age (read=False: never, and None once it is older). None before its first read."""
+    gui = _gui()
+    data, age = gui._queue["data"], gui.now() - gui._queue["at"]
+    if read and (not data or age > max_age) and _queue_reading.acquire(blocking=False):
+        def again():
+            try:
+                gui.queue_info(fresh=True)
+            finally:
+                _queue_reading.release()
+        threading.Thread(target=again, daemon=True).start()
+    if not data or "rows" not in data or (not read and age > max_age):
+        return None
+    return data
+
+
+def _queue_rows():
+    """(the queue, its rows in its order: [(key "tab-row", row)]), or (a text screen, None) when it can't be had."""
+    gui = _gui()
+    if not gui.REMOTE:
+        raise gui.NotFound()
+    if not config.REMOTE_ASSIST:
+        return {"title": "Start an assistant", "kind": "text", "actions": [BACK],
+                "text": "The assistant on the homelab is off: the laptop's Settings > Homelab > NUauto on your "
+                        "homelab."}, None
+    q = gui.queue_info()
+    if not q or q.get("error") or "rows" not in q:
+        return {"title": "Start an assistant", "kind": "text", "actions": [BACK], "poll": START_POLL,
+                "text": (q or {}).get("error") or "The queue can't be read now: it tries again in a moment."}, None
+    return q, sorted(q["rows"].items(), key=lambda kv: kv[1].get("order", 0))
+
+
+def start_list():
+    """The rows an assistant can start on now (the page's Start now, under Company sites), and why the others wait."""
+    q, rows = _queue_rows()
+    if rows is None:
+        return q
+    gui = _gui()
+    slots, free = gui.assistants()["slots"], int(q.get("free") or 0)
+    can = [(k, r) for k, r in rows if r.get("start")]
+    later = [(k, r) for k, r in rows if not r.get("start") and r.get("group") != "running"]
+    items = [] if free else [{"label": f"All {slots} assistants are working", "go": "waiting"}]
+    items += [{"label": line(f"{r.get('company') or k}: {r.get('title') or ''}".rstrip(": ")), "go": f"start/{k}"}
+              for k, r in can[:LIST_MAX - 2]]
+    if later:
+        items.append({"label": f"Not now: {len(later)} (why)", "go": "start/why"})
+    if not items:
+        return {"title": "Start an assistant", "kind": "text", "actions": [BACK], "poll": START_POLL,
+                "text": "Nothing to start: no Approved company-site row waits for an assistant."}
+    return {"title": f"Start an assistant | {free} of {slots} free", "kind": "menu", "items": unique(items),
+            "poll": START_POLL}
+
+
+def start_why():
+    """Why the queue's other rows can't start now, by group (review.GROUPS)."""
+    q, rows = _queue_rows()
+    if rows is None:
+        return q
+    titles = {g["key"]: (g["title"], g.get("what") or "") for g in q.get("groups") or []}
+    lines = []
+    for key, (title, what) in titles.items():
+        mine = [r for _, r in rows if r.get("group") == key and not r.get("start")]
+        if key == "running" or not mine:
+            continue
+        lines += [("" if not lines else "\n") + f"{title.upper()}" + (f" ({what})" if what else "") + ":"]
+        lines += [f"- {r.get('company') or '?'}: {r.get('text') or ''}" for r in mine]
+    return {"title": "Not now", "kind": "text", "text": clip("\n".join(lines) or "Every row can start now.", TEXT_LONG),
+            "actions": [BACK], "poll": START_POLL}
+
+
+def start_row(k):
+    """One queue row: what it is, where it stands; Start it now (after a Yes) when it can."""
+    q, rows = _queue_rows()
+    if rows is None:
+        return q
+    r = dict(rows).get(k)
+    if not r:
+        return gone("That row is no longer in the queue (not Approved now, or done).")
+    tab, row = k.split("-")
+    company = r.get("company") or "this job"
+    lines = [company, r.get("title") or "", f"{'Other jobs' if tab == 'other' else 'NUworks'} tab, row {row}", "",
+             f"Now: {r.get('text') or ''}"]
+    actions = [BACK]
+    if r.get("start"):
+        lines += ["", "The assistant fills the application in on its site, in a browser on the homelab. Nothing is "
+                      "submitted without your OK: it asks you first (Waiting on you)."]
+        actions = [{"label": "Start it now", "act": {"do": "start", "tab": tab, "row": int(row)},
+                    "confirm": line(f"Start an assistant on {company} now?")}, BACK]
+    elif r.get("group") == "running":
+        actions = [{"label": "Waiting on you", "go": "waiting"}, BACK]
+    return {"title": line(f"Start: {company}", TITLE_MAX), "kind": "text", "text": clip("\n".join(lines), TEXT_LONG),
+            "actions": actions, "poll": START_POLL}
+
+
+def start_act(body):
+    """Start it now: the page's own Start now (gui.remote_assist_start: a free slot, its job site free, the caps, its
+    records), logged with the glasses' name."""
+    gui = _gui()
+    tab, row = body.get("tab"), body.get("row")
+    if tab not in ("jobs", "other") or not str(row).isdigit():
+        raise gui.Refused("Unknown row.")
+    q = gui._queue["data"] or {}  # (its name, as last read: Start now reads the sheet itself)
+    company = ((q.get("rows") or {}).get(f"{tab}-{row}") or {}).get("company") or "it"
+    gui.remote_assist_start({"tab": tab, "row": row})
+    return {"toast": line(f"Started {company}: it shows up in a few seconds", TOAST_MAX), "back": True}
+
+
+# ---------------------------------------------------------------- the Dashboard widget and notifications
+
+def clock():
+    """Now, as "4:05 PM", New York time (remote.TZ: whatever clock nuauto-web runs on)."""
+    from datetime import datetime
+    try:
+        from zoneinfo import ZoneInfo
+        from nuauto import remote
+        t = datetime.now(ZoneInfo(remote.TZ))
+    except Exception:  # (no time zone data here: this machine's clock)
+        t = datetime.now()
+    return f"{t.hour % 12 or 12}:{t.minute:02d} {'AM' if t.hour < 12 else 'PM'}"
+
+
+def widget_out(head, main, items=(), foot=(), side=()):
+    """The widget's boxes (glasses/widget/layout.json: head, main, list and foot on the card; head, main, list and side
+    expanded), plain ASCII, a line each within what its box shows."""
+    def box(lines, width, n):
+        return clip("\n".join(clip(glyphs(x), width) for x in [x for x in lines if x][:n]), WIDGET_MAX) or " "
+    return {"head": box([head], 40, 1), "main": box([main], WIDGET_LINE, 1), "list": box(list(items)[:8], WIDGET_LINE, 8),
+            "foot": box(foot, WIDGET_LINE, 3), "side": box(side, SIDE_LINE, 9)}
+
+
+def widget(body, rid=None):
+    """The Dashboard widget's text (POST /api/glasses/widget {"token"}; docs/GLASSES.md, WIDGET), every minute while
+    the Even app runs. A token that is no glasses device's (review.widget_device) gets how to link it, nothing else.
+    Even's recipient id (rid, its X-EvenHub-Recipient-Id) is noted for those glasses: their notifications ask with it."""
+    gui, review = _gui(), _review()
+    dev = review.widget_device(body.get("token"))
+    if not dev:
+        return widget_out("NUauto", "Not linked", ["Open NUauto in the Even app", "once: it links this widget."])
+    if rid and RECIPIENT.fullmatch(rid) and (dev.get("recipients") or [])[:1] != [rid]:
+        review.note_recipient(dev["hash"], rid)
+    gui.APP.refresh_soon(WIDGET_SHEET_S)
+    st = gui.state()
+    waits = sorted(gui.waiting_sessions(), key=lambda x: ORDER.get(x.get("status"), 9))
+    task = gui.APP.task
+    asks = bool(task and task.state == "running" and task.question)
+    n = len(waits) + asks
+    w, c, ii = st.get("week") or {}, st.get("counts") or {}, st.get("internships") or {}
+    a = gui.assistants()
+    working = len(a["sessions"])
+    q = queue_soon(WIDGET_QUEUE_S, read=False) if config.REMOTE_ASSIST else None
+    ready = sum(1 for r in q["rows"].values() if r.get("start")) if q else None
+    reviews = ([f"{c.get('review', 0)} co-ops to review"] if st.get("coop_updates", True) else []) + \
+        ([f"{ii.get('review', 0)} internships to review"] if ii.get("on") else [])
+    items = (["Apply run: asks you"] if asks else []) + \
+        [f"{x.get('company') or 'An assistant'}: {SHORT.get(x.get('status'), 'waits')}" for x in waits]
+    if not items:
+        items = reviews + ([f"Assistants: {working} working"] if working else [])
+    week = f"Week {w.get('applied', 0)}/{w.get('max', 0)} | Total {w.get('total', 0)}/{w.get('max_total', 0)}"
+    foot = [week] + ([task_line(task)] if task else [])
+    side = ["To review:"] + [f" {x.replace(' to review', '')}" for x in reviews] + \
+        [f"Assistants: {working}/{a['slots']}"] + ([f"Start: {ready} ready"] if ready else []) + \
+        [f"Week {w.get('applied', 0)}/{w.get('max', 0)}", f"Total {w.get('total', 0)}/{w.get('max_total', 0)}"] + \
+        ([task_line(task)] if task else [])
+    main = f"{n} wait{'s' if n == 1 else ''} on you" if n else "Nothing waits on you"
+    return widget_out(f"NUauto | {clock()}", main, items, foot, side)
+
+
+NOTIFY = {"approve": "Ready to submit: it waits for your OK (NUauto > Waiting on you).",
+          "waiting": "It needs your answer (NUauto > Waiting on you).",
+          "finish": "The session ended: did it go through? (NUauto > Waiting on you)",
+          "prompt": "Claude Code asks something in its terminal: answer it on NUauto's page on your phone."}
+_acked = {}
+_acked_lock = threading.Lock()
+
+
+def events():
+    """What waits on you now, oldest first: [{"id", "title", "description"}]. An id stays the same while one thing
+    waits (a session's Submit question, its question, its end question) and is new the next time."""
+    gui, review = _gui(), _review()
+    out = []
+    t = gui.APP.task
+    if t and t.state == "running" and t.question:
+        q = t.question
+        out.append((0.0, {"id": f"run-{t.id}-{q.get('id')}"[:200], "title": "Apply run",
+                          "description": clip(f"It asks you: {question_label(q)} (NUauto > Waiting on you)", 900)}))
+    for s in (review.sessions() if gui.REMOTE else []):
+        word, _ = review.status(s)
+        if word not in NOTIFY:
+            continue
+        a, att = s.get("approval") or {}, s.get("attention") or {}
+        since = att.get("since") or a.get("since") or 0
+        mark = f"{review.key(s)}|{word}|{a.get('id') if word == 'approve' else since}"
+        company = s["state"].get("company") or s["info"].get("company") or "An assistant"
+        out.append((float(since or 0), {"id": "s-" + hashlib.sha256(mark.encode()).hexdigest()[:24],
+                                        "title": clip(glyphs(company), 100), "description": NOTIFY[word]}))
+    return [e for _, e in sorted(out, key=lambda x: x[0])]
+
+
+def notify(body, rid):
+    """Even's notification poll (POST /api/glasses/notify {"receivedIds"}, X-EvenHub-Recipient-Id): the oldest thing
+    waiting on you these glasses haven't taken yet, one at a time; nothing ({"notification": None}) for a recipient id
+    no widget request brought (review.recipient_device), or when nothing new waits. What Even took (its receivedIds) is
+    kept here: the same thing is not offered again while it waits."""
+    if not rid or not RECIPIENT.fullmatch(rid) or not _review().recipient_device(rid):
+        return {"notification": None}
+    got = [x[:256] for x in (body.get("receivedIds") or [])[:64] if isinstance(x, str)] \
+        if isinstance(body.get("receivedIds"), list) else []
+    with _acked_lock:
+        seen = _acked.setdefault(rid, [])
+        seen += [x for x in got if x not in seen]
+        del seen[:-NOTIFY_KEEP]
+        done = set(seen)
+    for e in events():
+        if e["id"] not in done:
+            return {"notification": {"available": True, **e}}
+    return {"notification": None}
+
+
+_https = {"at": 0.0, "host": None}
+
+
+def https_host():
+    """(homelab) This machine's Tailscale name (name.tailnet.ts.net), as `tailscale serve` answers HTTPS for it; None
+    without Tailscale. Asked once an hour (after a failure: 10 minutes)."""
+    if config.DEMO:  # (the demo never asks Tailscale: test_glasses names one)
+        return os.environ.get("NUAUTO_DEMO_TS_NAME") or None
+    if time.time() - _https["at"] < (3600 if _https["host"] else 600):
+        return _https["host"]
+    _https["at"] = time.time()
+    try:
+        r = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=5)
+        name = str((json.loads(r.stdout or "{}").get("Self") or {}).get("DNSName") or "").rstrip(".").lower()
+    except (OSError, ValueError, subprocess.TimeoutExpired, AttributeError):
+        name = ""
+    _https["host"] = name if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net", name) else None
+    return _https["host"]
+
+
+def host_ok(host, https):
+    """A glasses route's Host through Tailscale HTTPS: this machine's own Tailscale name (https), port 443 or none.
+    (Only Tailscale gives out those names, and only this tailnet resolves it: no rebinding name can match.)"""
+    h = str(host or "").lower()
+    return bool(https) and h in (https, f"{https}:443")
+
+
 # ---------------------------------------------------------------- command line (the laptop builds and serves the plugin)
 
 def need(tool, why):
@@ -875,6 +1158,66 @@ def homelab_base():
     if not host:
         sys.exit("No homelab page to point the glasses at: set up NUauto on your homelab first (docs/REMOTE.md).")
     return f"http://{host}:{_review().PORT}"
+
+
+def tailscale_name(ip):
+    """The Tailscale name (name.tailnet.ts.net) of the machine at this Tailscale address, or None."""
+    try:
+        r = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
+        st = json.loads(r.stdout or "{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    for peer in [st.get("Self") or {}, *(st.get("Peer") or {}).values()]:
+        if ip and ip in (peer.get("TailscaleIPs") or []):
+            name = str(peer.get("DNSName") or "").rstrip(".").lower()
+            return name if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net", name) else None
+    return None
+
+
+def homelab_https(http_base):
+    """The homelab's page through Tailscale HTTPS (`tailscale serve` there: docs/GLASSES.md, WIDGET), if it answers as
+    NUauto's: (https://<its Tailscale name>, "") or (None, why not). An installed build's widget and notifications need
+    HTTPS. local_config.json "glasses_https" names another address (another port, another proxy)."""
+    import urllib.request
+    own = str(config.LOCAL.get("glasses_https") or "").strip().rstrip("/")
+    if own and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?", own):
+        sys.exit('local_config.json "glasses_https" must look like https://name.tailnet.ts.net (nothing after it).')
+    name = None if own else tailscale_name(urlparse(http_base).hostname)
+    if not own and not name:
+        return None, "the homelab's Tailscale name wasn't found (tailscale status)"
+    base = own or f"https://{name}"
+    try:
+        req = urllib.request.Request(base + "/api/glasses/widget", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=HTTPS_TIMEOUT) as r:
+            ok = "main" in json.loads(r.read() or b"{}")
+    except Exception as e:  # (no HTTPS there: refused, a certificate it doesn't have yet, the homelab's code older)
+        return None, f"{base} does not answer as NUauto's page ({type(e).__name__})"
+    return (base, "") if ok else (None, f"{base} answers, but not as NUauto's page")
+
+
+def public_dir(name):
+    """A fresh work/glasses/<name>: Vite's public files for one build or dev run (the widget's, made for one homelab
+    address: never in glasses/, which is committed)."""
+    path = os.path.join(config.WORK_DIR, "glasses", name)
+    shutil.rmtree(path, ignore_errors=True)
+    os.makedirs(path)
+    return path
+
+
+def write_widget(public, base):
+    """The Dashboard widget's files for this homelab address, in public/widget/ (Even reads them from the app's
+    widget/ folder): glasses/widget/, its manifest's two endpoints pointed at base."""
+    out = os.path.join(public, "widget")
+    os.makedirs(out, exist_ok=True)
+    for name in ("layout.json", "fixture.json", "manifest.json"):
+        with open(os.path.join(WIDGET_DIR, name)) as f:
+            data = json.load(f)
+        if name == "manifest.json":
+            data["data"]["endpoint"] = data["data"]["request"]["url"] = f"{base}/api/glasses/widget"
+            data["notify"]["endpoint"] = f"{base}/api/glasses/notify"
+        with open(os.path.join(out, name), "w") as f:
+            json.dump(data, f, indent=2)
 
 
 def package_id(manifest):
@@ -926,9 +1269,16 @@ def build(demo=False):
     here, never committed)."""
     laptop_only("Building the glasses app")
     need("evenhub", "npm i -g @evenrealities/evenhub-cli packs the app")
-    base = f"http://{tailscale_ip()}:{DEMO_PORT}" if demo else homelab_base()
+    http = f"http://{tailscale_ip()}:{DEMO_PORT}" if demo else homelab_base()
+    https, why = (None, "a demo build has none (the demo page has no HTTPS)") if demo else homelab_https(http)
+    base, public = https or http, public_dir("public")
+    if https:
+        write_widget(public, https)
     npm_deps()
-    subprocess.run(["npm", "run", "build"], cwd=GLASSES_DIR, check=True, env={**os.environ, "VITE_NUAUTO_BASE": base})
+    env = {**os.environ, "VITE_NUAUTO_BASE": base, "NUAUTO_PUBLIC_DIR": public}
+    if https:
+        env["VITE_NUAUTO_ALIAS"] = http  # (the key from pairing with the http address carries over: app.ts start)
+    subprocess.run(["npm", "run", "build"], cwd=GLASSES_DIR, check=True, env=env)
     with open(os.path.join(GLASSES_DIR, "package.json")) as f:
         pkg = json.load(f)
     version, sdk = pkg["version"], pkg["dependencies"]["@evenrealities/even_hub_sdk"]
@@ -948,6 +1298,9 @@ def build(demo=False):
                    check=True)
     pid, q = manifest["package_id"], shlex.quote(ehpk)
     print(f"\nBuilt {ehpk}\n  for {base}" + (" (the demo page: `nuauto glasses dev --demo` serves it)" if demo else "")
+          + ("\n  with its Dashboard widget and notifications" if https else
+             f"\n  without its Dashboard widget and notifications: {why}. An installed widget needs HTTPS: "
+             "docs/GLASSES.md, WIDGET.")
           + "\nUpload it to your Even Hub account (only you can install it; docs/GLASSES.md, INSTALL):\n"
           "  evenhub login     (once)\n"
           f"  evenhub create {q} --package-id {pid} --name NUauto --tagline \"NUauto on your glasses\"   (the first time)\n"
@@ -972,8 +1325,11 @@ def dev(demo=False, sim=False, real_voice=False):
         else:
             base = homelab_base()
         npm_deps()
+        public = public_dir("public-dev")
+        write_widget(public, base)  # (the preview's widget may use http: Even Hub > Developer hub > Widget preview)
         procs.append(subprocess.Popen(["npm", "run", "dev", "--", "--host", host, "--port", str(DEV_PORT),
-                                       "--strictPort"], cwd=GLASSES_DIR, env={**os.environ, "VITE_NUAUTO_BASE": base}))
+                                       "--strictPort"], cwd=GLASSES_DIR,
+                                      env={**os.environ, "VITE_NUAUTO_BASE": base, "NUAUTO_PUBLIC_DIR": public}))
         time.sleep(3)
         url = f"http://{host}:{DEV_PORT}/"
         if code:  # (demo: the app pairs itself with the demo page's one-time code)
@@ -984,7 +1340,9 @@ def dev(demo=False, sim=False, real_voice=False):
         else:
             need("evenhub", "npm i -g @evenrealities/evenhub-cli prints the QR")
             subprocess.run(["evenhub", "qr", "--url", url])
-            print("In the Even app: Even Hub > (developer) Scan QR. The phone must be on Tailscale.")
+            print("In the Even app: Even Hub > (developer) Scan QR. The phone must be on Tailscale.\n"
+                  "Its Dashboard widget: Even Hub > your profile > Developer hub > Widget preview > Add to Dashboard "
+                  "(notifications reach only an installed build).")
         print(f"\nThe glasses app: {url}\nIts NUauto page: {base}" + (" (demo: made-up data)" if demo else ""))
         print("It pairs itself with the demo page." if code else
               "Pairing: `nuauto glasses pair` makes a code; type it on the phone, in NUauto's page there.")

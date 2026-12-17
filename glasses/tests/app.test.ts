@@ -6,7 +6,8 @@ import { FakeGlasses } from '../src/fake'
 import { GestureFilter } from '../src/input'
 import { MENU_HOME, MENU_WAITING } from '../src/layout'
 import type { Act, Screen } from '../src/protocol'
-import type { Store } from '../src/store'
+import { WIDGET, type Store } from '../src/store'
+import manifest from '../widget/manifest.json'
 
 class MemStore implements Store {
   data = new Map<string, string>()
@@ -39,7 +40,9 @@ class Homelab {
   clips: { query: Record<string, string>; bytes: number; type: string }[] = [] // voice clips, answered or not
   clipGo = [`reply/2/${K2}/cccccccccccc`, `reply/2/${K2}/dddddddddddd`] // what the next clips go to
   gets: string[] = []
-  next: Reply[] = [] // the next replies, before anything else
+  widgetAsks = 0 // the app's {do: 'widget'} (its Dashboard widget's token): apart from the actions and their counts
+  widgetReply: Reply = { body: { token: 'wtok-0123456789abcdef0123' } }
+  next: Reply[] = [] // the next replies, before anything else (not the widget's)
   attention: Screen['attention'] = null
   screens: Record<string, Screen> = {
     home: scr('home', { title: 'NUauto | 5/11 wk | 7/99', kind: 'menu', poll: 20, items: [
@@ -78,12 +81,13 @@ class Homelab {
     const headers = (init.headers ?? {}) as Record<string, string>
     const raw = init.body instanceof ArrayBuffer
     const body = init.body && !raw ? JSON.parse(String(init.body)) : undefined
-    if (init.method === 'POST') this.postCalls++
+    const widget = (body as Act | undefined)?.do === 'widget'
+    if (init.method === 'POST' && !widget) this.postCalls++
     if (raw) {
       this.clips.push({ query: Object.fromEntries(u.searchParams), bytes: (init.body as ArrayBuffer).byteLength,
         type: headers['Content-Type'] })
     }
-    const r = this.next.length ? this.next.shift()!
+    const r = this.next.length && !widget ? this.next.shift()!
       : raw ? { body: { go: this.clipGo.shift() } } : this.reply(init.method ?? 'GET', u, body, headers)
     if (r === 'offline') throw new TypeError('Failed to fetch')
     if (r === 'hang') {
@@ -106,6 +110,10 @@ class Homelab {
       return s ? { body: { ...s, attention: this.attention } } : { status: 404, body: { error: 'Not found.' } }
     }
     if (headers['X-NUauto'] !== '1') return { status: 403, body: { error: 'no header' } }
+    if ((body as Act).do === 'widget') {
+      this.widgetAsks++
+      return this.widgetReply
+    }
     this.posts.push(body as Act)
     const b = body as Act
     if (b.do === 'decide') {
@@ -764,5 +772,85 @@ describe('voice answers', () => {
     expect(Math.round(peakDb(b))).toBe(-6)
     expect(peakDb(new Uint8Array(4))).toBe(-100)
     expect(joinPcm([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])], 5)).toEqual(new Uint8Array([1, 2, 3, 4]))
+  })
+})
+
+describe('the Dashboard widget', () => {
+  it('its token is asked for once a run and kept where the widget reads it (its manifest names that key)', async () => {
+    await boot()
+    expect(lab.widgetAsks).toBe(1)
+    expect(store.data.get(WIDGET)).toBe('wtok-0123456789abcdef0123')
+    await app.refresh()
+    await settle()
+    expect(lab.widgetAsks).toBe(1)
+    expect(manifest.config.token.source.localStorage).toBe(WIDGET)
+    expect(manifest.data.request.body.token.from).toBe('config.token')
+  })
+
+  it('not paired: no token asked for; paired: asked for then', async () => {
+    await boot(false)
+    expect(lab.widgetAsks).toBe(0)
+    await app.pair('ABCD-EFGH', 'G2')
+    await settle()
+    expect(lab.widgetAsks).toBe(1)
+    expect(store.data.get(WIDGET)).toBe('wtok-0123456789abcdef0123')
+  })
+
+  it('an older homelab refuses: nothing kept, the screen unharmed, asked again at the next start', async () => {
+    lab = new Homelab()
+    const refusing = lab
+    refusing.widgetReply = { status: 409, body: { error: 'Unknown action.' } }
+    glasses = new FakeGlasses(null)
+    store = new MemStore()
+    await store.set('nuauto.key@http://lab:8766', 'k1')
+    app = new App(glasses, new Api('http://lab:8766', null, refusing.fetch), store)
+    await app.start()
+    await settle()
+    expect(store.data.has(WIDGET)).toBe(false)
+    expect(state().head).toContain('NUauto |')
+    refusing.widgetReply = { body: { token: 'wtok-later-0123456789abcdef' } }
+    await app.start()
+    await settle()
+    expect(store.data.get(WIDGET)).toBe('wtok-later-0123456789abcdef')
+  })
+
+  it('a start with no network: asked for after the first read that works, once', async () => {
+    lab = new Homelab()
+    lab.next = ['offline']
+    glasses = new FakeGlasses(null)
+    store = new MemStore()
+    await store.set('nuauto.key@http://lab:8766', 'k1')
+    app = new App(glasses, new Api('http://lab:8766', null, lab.fetch), store)
+    await app.start()
+    await settle()
+    expect(lab.widgetAsks).toBe(0)
+    await app.refresh()
+    await settle()
+    expect(lab.widgetAsks).toBe(1)
+    expect(store.data.get(WIDGET)).toBe('wtok-0123456789abcdef0123')
+    await app.refresh()
+    await settle()
+    expect(lab.widgetAsks).toBe(1)
+  })
+
+  it('Forget pairing forgets its token too', async () => {
+    await boot()
+    await app.forget()
+    expect(store.data.has(WIDGET)).toBe(false)
+    expect(state().head).toBe('NUauto: not paired')
+  })
+
+  it('a build for HTTPS: the key kept for its old http address carries over, no pairing again', async () => {
+    lab = new Homelab()
+    glasses = new FakeGlasses(null)
+    store = new MemStore()
+    await store.set('nuauto.key@http://lab:8766', 'k1')
+    app = new App(glasses, new Api('https://lab.example.ts.net', null, lab.fetch), store)
+    app.alias = 'http://lab:8766'
+    await app.start()
+    await settle()
+    expect(store.data.get('nuauto.key@https://lab.example.ts.net')).toBe('k1')
+    expect(state().head).toContain('NUauto |')
+    expect(lab.widgetAsks).toBe(1)
   })
 })

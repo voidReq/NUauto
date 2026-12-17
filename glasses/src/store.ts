@@ -7,6 +7,9 @@ export interface Store {
 
 export const KEY = 'nuauto.key' // + '@' + the homelab's address: a key per page it was paired with (keyName)
 export const BASE = 'nuauto.base'
+// The Dashboard widget's token (read-only), where the Even app's widget reads it: widget/manifest.json's config.token
+// (source localStorage). One for the build's homelab (a widget is built for one address).
+export const WIDGET = 'nuauto.widget'
 
 /** Where the key for this homelab address is kept (so the demo page's pairing and the homelab's never mix). */
 export function keyName(base: string): string {

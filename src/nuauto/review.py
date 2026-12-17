@@ -27,7 +27,9 @@ Mark-done tunnel (that one forwards 8765). This module holds what the app's home
                                             link; the same as `nuauto gui --demo --remote --no-open`)
 On the laptop these run on the homelab over ssh (all but demo).
 """
+import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -49,6 +51,8 @@ PAIRING = os.path.join(config.LOCAL_DIR, "review_pair.json")
 PAIR_TTL = 600         # seconds a pairing link works (once)
 BROWSER, GLASSES = "browser", "glasses"  # kinds of paired device: a browser's cookie; the glasses app's Bearer key
 CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # a glasses code's (no I, L, O, 0, 1: nothing to mix up)
+WIDGET_CONTEXT = b"nuauto glasses widget\0"  # (what a widget token is made for: never a Mark-done link's signature)
+RECIPIENTS_MAX = 3  # Even's recipient ids kept per glasses device (each reinstall, phone or account brings a new one)
 MAX_REPLY = 4000       # characters typed into a session at once
 TERMINAL_LINES = 60
 
@@ -171,7 +175,8 @@ def device(key, kind=BROWSER):
         return None
     if not found or found.get("kind", BROWSER) != kind:
         return None
-    return {**found, "kind": kind, "id": device_id(_hash(key))}
+    return {**found, "kind": kind, "id": device_id(_hash(key)),
+            **({"hash": _hash(key)} if kind == GLASSES else {})}  # (its widget token is made from it: widget_token)
 
 
 def device_id(key_hash):
@@ -188,6 +193,61 @@ def devices():
         data = {}
     return sorted(({"id": device_id(h), "name": d.get("name", ""), "paired": d.get("paired", ""),
                     "kind": d.get("kind", BROWSER)} for h, d in data.items()), key=lambda d: d["paired"])
+
+
+def widget_token(key_hash):
+    """The glasses device's Dashboard widget token (glasses.widget, docs/GLASSES.md, WIDGET): read-only, made from its
+    key's hash with the homelab's secret (web._secret), so it is the same each time the app asks for it, and good for
+    nothing once the device is unpaired. Only the Even app's widget requests carry it (its storage for this app)."""
+    from nuauto import web
+    mac = hmac.new(web._secret(), WIDGET_CONTEXT + key_hash.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+
+def _glasses_devices():
+    try:
+        with open(DEVICES) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {h: d for h, d in data.items() if isinstance(d, dict) and d.get("kind") == GLASSES}
+
+
+def widget_device(token):
+    """The glasses device this widget token is for ({"name", ..., "kind", "id", "hash"}), or None."""
+    token = str(token or "")
+    if not 20 <= len(token) <= 100:
+        return None
+    for h, d in _glasses_devices().items():
+        if hmac.compare_digest(widget_token(h).encode(), token.encode()):
+            return {**d, "kind": GLASSES, "id": device_id(h), "hash": h}
+    return None
+
+
+def note_recipient(key_hash, rid):
+    """Even's recipient id for these glasses (their widget's requests carry it, with its token): their notifications
+    are asked for with that id alone (glasses.notify). The newest RECIPIENTS_MAX are kept; written only when new."""
+    with _locked(DEVICES) as d:
+        dev = d.get(key_hash)
+        if not isinstance(dev, dict) or dev.get("kind") != GLASSES:
+            return
+        ids = dev.get("recipients") or []
+        if ids[:1] == [rid]:
+            return
+        dev["recipients"] = [rid] + [r for r in ids if r != rid][:RECIPIENTS_MAX - 1]
+        name, new = dev.get("name", "?"), rid not in ids
+    if new:
+        _log(f"glasses {name}: their Dashboard widget linked their notifications")
+
+
+def recipient_device(rid):
+    """The glasses device Even's recipient id was seen with (note_recipient), or None."""
+    if not rid:
+        return None
+    for h, d in _glasses_devices().items():
+        if rid in (d.get("recipients") or []):
+            return {**d, "kind": GLASSES, "id": device_id(h), "hash": h}
+    return None
 
 
 def unpair(which):
@@ -707,7 +767,8 @@ def queue_view():
     for n, c in enumerate(inputs[0]):
         group, text, can = queue_state(c, inputs, by_itself, here, tabs)
         rows[f"{c['tab']}-{c['row']}"] = {"group": group, "text": text, "start": can, "order": n,
-                                          "slot": here.get((c["tab"], c["row"]))}
+                                          "slot": here.get((c["tab"], c["row"])), "company": c.get("company") or "",
+                                          "title": c.get("title") or ""}  # (the names: for the glasses' Start screen)
     a, b = remote.hours()
     return {"rows": rows, "groups": [{"key": k, "title": t, "what": w} for k, t, w in GROUPS],
             "auto": sorted(tabs), "hours": [a, b], "free": inputs[4], "left": inputs[5]}

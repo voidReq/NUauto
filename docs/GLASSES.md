@@ -13,7 +13,9 @@ WHAT IT IS (2026-12-17, my request: "handle job applications from my glasses")
   stay in Python, and most changes deploy with main: no new upload of the app.
 - What it does: Review new jobs (co-ops and internships: Approve, Not for me, Skip, Details, Undo for a minute); Waiting
   on you (assistant sessions: approve or decline a Submit, End it as on the page); an Apply run (its multiple-choice
-  questions, Skip this job, Stop, Force stop); Today (this week's numbers); voice answers to an assistant session (VOICE).
+  questions, Skip this job, Stop, Force stop); Today (this week's numbers); voice answers to an assistant session (VOICE);
+  Start an assistant on a row of the homelab's queue (START AN ASSISTANT); a Dashboard widget and notifications when
+  something waits on you (WIDGET AND NOTIFICATIONS).
 - What it never does: start an Apply run (SAFETY RULES 7: Start stays on the laptop or the phone's page), type anything
   but what you said and read back (VOICE; an Apply run's question that needs words still says "answer on your phone"),
   change settings, answers or pairing.
@@ -33,6 +35,8 @@ SETUP (once; the steps that need you)
    <name>`) cuts it off. Pair again from the app's page (Details > Pair again).
 6. Voice answers (VOICE): `nuauto glasses voice setup` (from the laptop it runs on the homelab over ssh) installs Whisper
    there and fetches its model, once. Until then the glasses say "Voice answers aren't set up on the homelab yet".
+7. The Dashboard widget and notifications in an installed build: Tailscale HTTPS on the homelab (WIDGET AND
+   NOTIFICATIONS, HTTPS), then `nuauto glasses build` again.
 
 INSTALL (after the merge, once the homelab runs it)
 - `nuauto glasses build` builds and packs the app for the homelab's address (work/glasses/nuauto-<version>.ehpk; its
@@ -46,7 +50,8 @@ INSTALL (after the merge, once the homelab runs it)
 - The package id: com.nuauto.glasses, or local_config.json "glasses_package_id" (Even's ids are unique across accounts).
 - A new upload is needed only when glasses/ changes; screens and rules come from the homelab. 0.2.0 (voice answers) is
   one: it adds the microphone permission (the Even app may ask you to allow it) and protocol 2 (an older app on a newer
-  homelab says "update app" and is offered no voice).
+  homelab says "update app" and is offered no voice). 0.3.0 is one: it keeps the widget's token for the widget, and
+  carries the widget when the build found the homelab's HTTPS address (its key carries over: no pairing again).
 
 GESTURES (the R1 ring or the temples)
   swipe down / up    a list: moves the highlight. A text: the next screen / the one before (a long text shows a screen
@@ -65,7 +70,8 @@ GESTURES (the R1 ring or the temples)
 
 SCREENS
 - Home: the top line "NUauto | 7/11 wk | 52/99" (this week's count, the total); Waiting on you (n) first, Review co-ops,
-  Review internships, Apply run (while one runs), Today, Refresh.
+  Review internships, Start an assistant (n ready; with the homelab's assistant on), Apply run (while one runs), Today,
+  Refresh.
 - The top line of any screen starts with "! 2 waiting" when something waits on you (not on the waiting screens), with
   "offline" when the last read failed (the screen may be old), with "update app" when the homelab is newer.
 - Review: a card a job (company, title, pay, place, match, closes, why; then the posting, about three screens), read 25
@@ -87,6 +93,7 @@ SCREENS
   becomes Needs Human), Stop the run (as Ctrl+C), then Force stop if Stop did nothing. A question that needs typing:
   answer on your phone.
 - Today: this week's numbers.
+- Start an assistant (start, start/<tab>-<row>, start/why): START AN ASSISTANT.
 
 THE PHONE'S PAGE (in the Even app, under NUauto)
 - Pairing (the homelab's address, the code, a name); then Connected / Offline, a copy of the glasses' screen with Up /
@@ -120,6 +127,62 @@ VOICE (2026-12-17, my request: "for 'needs typed answer', could we offer that?";
 - The demo writes nothing down: it says how long and how loud you talked (silence: "Heard nothing"); `nuauto glasses dev
   --demo --voice` writes it down for real (faster-whisper on the laptop: `nuauto glasses voice setup --here`). Its
   Send says the demo has no assistant to type into.
+
+START AN ASSISTANT (2026-12-17, my request: "how do we start agent sessions?"; glasses.py start_list / start_row / start_act)
+- Sessions start by themselves (every 10 minutes, 9:00-22:00, for the tabs on in Settings > Homelab: docs/REMOTE.md); this
+  is the page's Start now (Apply > Company sites), from the glasses.
+- Home > Start an assistant (n ready): the rows an assistant can start on now (company: title), in the queue's order; the
+  top line says how many assistants are free. "All 3 assistants are working" (to Waiting on you) when none is; "Not now:
+  n (why)": the others by group (waiting for a slot, its job site or the weekly cap; check first; do it on the laptop),
+  each with why.
+- A row: company, title, tab and row, where it stands; Start it now, after a Yes. Through the page's own Start now
+  (gui.remote_assist_start -> review.start_now: a free slot, its job site free, the caps, its records, the laptop mark):
+  a refusal comes back in its words ("Not started: ..."). Started: "Started Acme: it shows up in a few seconds", back to
+  the list; the session then shows under Waiting on you / Assistants. review.log names the glasses.
+- The queue is the page's (two sheet reads, kept 20 s); the home screen's count is read behind its first read.
+
+WIDGET AND NOTIFICATIONS (2026-12-17, my request: "can we make a widget?"; glasses.py widget / notify, glasses/widget/)
+- Even's Dashboard (Even app 2.5.0 or later): five slots, a card (352 x 288) that expands (576 x 288); text only, no taps.
+  NUauto's: the time it was made ("NUauto | 4:05 PM": the glasses keep the last one while the Even app is closed), how
+  many wait on you, what (Acme Robotics: approve submit?, ...) or, when nothing waits, what is left to review; the week
+  and the total, the run; expanded, beside it: to review, assistants busy, Start: n ready.
+- The Even app itself asks the homelab (not the app's page), every minute while it runs: POST /api/glasses/widget with
+  the widget's token. The token: read-only, one per glasses device (review.widget_token: made from its key's hash with
+  the homelab's secret, the same each time), good for nothing once the device is unpaired. The app asks for it once a run
+  (act "widget") and keeps it where the widget reads it (store.ts WIDGET = widget/manifest.json's config: "nuauto.widget").
+  Not paired yet, or Forget this pairing: the widget says it needs setup (Even's words); a token that is no device's:
+  "Not linked".
+- Notifications (installed builds only: the QR preview gets none): the Even app asks every minute, POST
+  /api/glasses/notify {"receivedIds"} with Even's recipient id (X-EvenHub-Recipient-Id). The homelab answers only for a
+  recipient id a widget request brought with a good token (review.note_recipient: the newest 3 per device, kept with it),
+  so the widget must reach the Dashboard once (after that it may be taken off). Even's docs: the widget's requests
+  carry the same recipient id as its polls, only from an installed build with notifications on and the glasses
+  connected; the id changes after a reinstall or a new phone, account or glasses (the next widget request links the
+  new one). One at a time, oldest first: an assistant
+  session's Submit question, its question, its end question ("did it go through?"), its terminal's prompt, an Apply run's
+  question; the title is the company. The same thing is not offered again while it waits (Even's receivedIds; Even's
+  phone also drops repeats); it comes back only if it waits again. Turn them on: in the Even app, Settings > General >
+  Notifications > Glasses (NUauto under Sources > Plugins), and Display > Notification pop-ups.
+- HTTPS: an installed build's widget and notifications must use https:// addresses (Even's packer refuses http; only the
+  QR preview takes http). The homelab's page is http on its Tailscale address, so:
+  1. On the homelab (you run it; it is prod): `tailscale serve --bg 8766` (with sudo, unless you are Tailscale's
+     operator there). It answers https://<homelab's Tailscale
+     name>/ for your tailnet only (serve, never funnel) and passes everything to 127.0.0.1:8766, where nuauto-web
+     listens for the glasses' routes only (gui.TailscaleHandler; the page itself stays on the Tailscale address). The
+     first time it sends you to Tailscale's page to turn on HTTPS certificates for the tailnet: then the homelab's
+     Tailscale name (machine and tailnet name) goes into the public certificate logs (Let's Encrypt), like any
+     certificate. `tailscale serve status` shows it; `tailscale serve --https=443 off` stops it.
+  2. On the laptop: `nuauto glasses build`. It finds the homelab's Tailscale name (tailscale status), asks
+     https://<name>/api/glasses/widget, and only when NUauto answers there builds the app for that address with the
+     widget and notifications; else it says why and builds as before, without them. Another address (another port, or
+     another proxy): local_config.json "glasses_https" (https://host[:port]).
+  3. Upload it (INSTALL). The key kept for the old http address carries over (VITE_NUAUTO_ALIAS): no pairing again.
+     Then add the widget: the Even app's Add Widget card (Dashboard).
+- The preview: `nuauto glasses dev` gives the dev server the widget too (its http address is allowed there): Even Hub >
+  your profile > Developer hub > Widget preview > Add to Dashboard. No notifications there.
+- Files: glasses/widget/ (layout.json, manifest.json with example addresses, fixture.json: the sample on the Add Widget
+  card); `glasses build` / `dev` write them for the homelab's address under work/glasses/ (never committed) and Vite
+  carries them into the app's widget/ (NUAUTO_PUBLIC_DIR). Even checks them when packing (test_glasses_js packs one).
 
 WHAT IT DOES WHEN THINGS GO WRONG
 - Offline: the screen stays, the top line says "offline", reads are tried again (2, 4, 8, 15, 30 s); after 3 failures a
@@ -171,8 +234,14 @@ PROTOCOL (homelab <-> app; glasses.py's docstring has every field)
   session/<slot>/<key> | submit/<slot>/<key> | drop/<slot>/<key> | reply/<slot>/<key>/<clip> | run | ping, &v=<the
   app's protocol> -> {title, kind: menu | deck | text, items | cards | text, actions, hold, talk, read_to_end, poll,
   attention, version, protocol}. An item: go | act (+ confirm) | local | voice ({slot, key[, clip]}: talk, tap to stop).
-- POST /api/glasses/act {do, ...} -> {toast, undo, go, back, done}. POST /api/glasses/pair {code, name} -> {key, name}.
-  POST /api/glasses/voice?slot=&key=[&clip=][&rate=] (raw PCM, application/octet-stream) -> {go: reply/...}.
+- POST /api/glasses/act {do, ...} -> {toast, undo, go, back, done} ({token} for do "widget"). POST /api/glasses/pair
+  {code, name} -> {key, name}. POST /api/glasses/voice?slot=&key=[&clip=][&rate=] (raw PCM, application/octet-stream)
+  -> {go: reply/...}. Also start | start/why | start/<jobs|other>-<row> screens (START AN ASSISTANT).
+- The Even app's own (no key, no X-NUauto; JSON): POST /api/glasses/widget {token} -> {head, main, list, foot, side}
+  (glasses/widget/manifest.json's responseMap); POST /api/glasses/notify {receivedIds} (X-EvenHub-Recipient-Id, or an
+  early build's X-EvenHub-Device-SN) -> {notification: {available, id, title, description} | null}.
+- Through Tailscale HTTPS the glasses' routes also take the homelab's Tailscale name as Host (glasses.host_ok); the
+  127.0.0.1 listener serves nothing else.
 - Every screen fits the glasses (20 items of 60 characters; cards 990 characters, other texts 4000); version is a hash:
   unchanged = nothing drawn again. PROTOCOL = 2 on both sides (2: voice); a newer homelab says "update app", and voice
   goes only to an app that reads with v=2 or later.
@@ -180,6 +249,7 @@ PROTOCOL (homelab <-> app; glasses.py's docstring has every field)
 COMMANDS
   nuauto glasses pair [<name>]     a pairing code (the laptop asks the homelab over ssh)
   nuauto glasses build [--demo]    build and pack it (laptop): work/glasses/nuauto-<version>.ehpk; prints Even's commands
+                                   (with the widget when the homelab answers through Tailscale HTTPS; says why not)
   nuauto glasses dev [--demo]      serve it for Scan QR over Tailscale (laptop); --demo: the demo page, paired by itself
   nuauto glasses sim [--demo]      open it in Even's simulator (laptop); its automation API on 127.0.0.1:9898
                                    (--demo --voice, for either: the demo writes what you say down with Whisper)
@@ -197,6 +267,10 @@ FOR AGENTS
   reload the page).
 - The user's ~/.npmrc has min-release-age=7: pin package versions more than a week old (voice setup installs with uv's
   --exclude-newer a week back, the same rule).
+- The widget: the simulator has none. Even's packer checks a widget as Even Hub does (`evenhub pack`: test_glasses_js);
+  the demo page answers /api/glasses/widget and /notify like the homelab, and starts the 127.0.0.1 listener on a port
+  of its own (its ready line's tailscale_port); NUAUTO_DEMO_TS_NAME names its Tailscale name (it never asks Tailscale).
+  Never run `tailscale serve` on the homelab: the user does (it is prod).
 - Voice in the simulator: it hears an ALSA device (--list-audio-input-devices, --aid). A test microphone without touching
   the laptop's own: `pactl load-module module-pipe-source source_name=nuauto_vmic file=<fifo> format=s16le rate=16000
   channels=1` (loading it made it the default microphone: put the default back at once with pactl set-default-source),
@@ -208,4 +282,6 @@ WHAT IS PROVEN FOR REAL, and what is not yet: docs/STATUS.md (my local log). Not
 homelab's Tailscale address from an installed build (if refused: Tailscale HTTPS for the homelab, and the page accepting
 that Host), the exit dialog, which gesture opens Even's menu (it must not be a hold), the ring's scroll steps, the
 999-byte limits, a beta build with the phone locked; voice: the glasses' own microphone (its rate, its sound in a noisy
-room), the permission prompt, a hold of many seconds on the ring, Whisper's times on the homelab itself.
+room), the permission prompt, a hold of many seconds on the ring, Whisper's times on the homelab itself; the widget on
+the Dashboard (its look: the boxes' sizes are guesses from the font), the token from the app's storage reaching it,
+notifications (Even app 2.5.0+), Tailscale HTTPS for the homelab, Start an assistant on the homelab.

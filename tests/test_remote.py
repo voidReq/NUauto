@@ -1023,7 +1023,8 @@ try:
     assert sorted(rows) == ["jobs-16", "other-12", "other-13", "other-14", "other-15", "other-17", "other-18"]
     assert [k for k, _ in sorted(rows.items(), key=lambda kv: kv[1]["order"])] == \
         ["other-12", "other-13", "other-14", "other-15", "jobs-16", "other-17", "other-18"]   # the queue's own order
-    assert rows["other-12"] == {"group": "ready", "text": "ready to start", "start": True, "order": 0, "slot": None}
+    assert rows["other-12"] == {"group": "ready", "text": "ready to start", "start": True, "order": 0, "slot": None,
+                                "company": "Acme <i>Co</i>", "title": "T"}             # (the names: the glasses' Start)
     assert rows["other-13"]["group"] == "wait" and rows["other-13"]["text"] == W_BUSY and not rows["other-13"]["start"]
     assert rows["other-14"]["group"] == "ready" and rows["other-14"]["text"] == W_ONCE
     assert rows["jobs-16"]["text"] == W_USED and rows["jobs-16"]["group"] == "wait"

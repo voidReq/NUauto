@@ -1,7 +1,7 @@
 {
   "name": "nuauto-glasses",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "NUauto on Even Realities G2 glasses: an Even Hub plugin that shows the screens NUauto's homelab page builds for it (docs/GLASSES.md).",
   "type": "module",
   "scripts": {

@@ -2797,6 +2797,7 @@ NOT_PAIRED = ("This browser is not paired with NUauto on your homelab. Make a pa
 GLASSES_NOT_PAIRED = ("These glasses are not paired with NUauto on your homelab (or were unpaired). On your laptop run "
                       "`nuauto glasses pair`, then type the code in NUauto's page in the Even app on your phone.")
 GLASSES_MAX_BODY = 64_000  # an action from the glasses is small (a pairing code: smaller still)
+WIDGET_MAX_BODY = 32_000   # the Even app's widget request (a token) and notification poll (up to 64 ids of 256)
 
 
 def pair_page(code):
@@ -2828,6 +2829,7 @@ def serve_remote():
     SERVER = ThreadingHTTPServer((host, review.PORT), Handler)
     SERVER.daemon_threads = True
     APP.port, APP.remote_host = SERVER.server_address[1], host
+    serve_tailscale_https(review.PORT)
     write_lock()  # `nuauto apply --ui json` checks that this process started it (answers.json_ui_allowed)
     threading.Thread(target=APP.monitor, daemon=True).start()
     SERVER.serve_forever(poll_interval=0.5)
@@ -2912,7 +2914,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _host_ok(self):
         if REMOTE:  # the homelab: its own address only (a rebinding DNS name never matches)
-            return self.headers.get("Host", "") == f"{APP.remote_host}:{APP.port}"
+            host = self.headers.get("Host", "")
+            if host == f"{APP.remote_host}:{APP.port}":
+                return True
+            if self._glasses_path():  # the glasses' routes also through Tailscale HTTPS: this machine's own name
+                from nuauto import glasses
+                return glasses.host_ok(host, glasses.https_host())
+            return False
         return self.headers.get("Host", "") in (f"127.0.0.1:{APP.port}", f"localhost:{APP.port}")
 
     def _origin_ok(self, origin):
@@ -3121,6 +3129,21 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self.close_connection = True
             return self._error(403, "wrong host")
+        if path in ("/api/glasses/widget", "/api/glasses/notify"):
+            # the Even app itself asks (its widget, its notification poll; not the app's page): no key, no X-NUauto.
+            # The widget's own token (read-only) or Even's recipient id it brought (glasses.widget, notify)
+            raw = self._read_body(WIDGET_MAX_BODY)
+            if raw is None or not self.headers.get("Content-Type", "").startswith("application/json"):
+                return self._error(403, "forbidden")
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return self._error(400, "expected a JSON object")
+            rid = (self.headers.get("X-EvenHub-Recipient-Id") or self.headers.get("X-EvenHub-Device-SN") or "").strip()
+            fn = glasses.widget if path == "/api/glasses/widget" else glasses.notify
+            return self._call(lambda: fn(body, rid))
         pairing = path == "/api/glasses/pair"
         if not pairing and not self._glasses_authed():  # (a body is read only for paired glasses, or a pairing code)
             return self._glasses_not_paired()
@@ -3216,6 +3239,40 @@ class Handler(BaseHTTPRequestHandler):
         ctype = {"html": "text/html", "css": "text/css", "js": "text/javascript", "svg": "image/svg+xml",
                  "png": "image/png", "ico": "image/x-icon"}[name.rsplit(".", 1)[1]]
         self._send(200, data, ctype)
+
+
+class TailscaleHandler(Handler):
+    """127.0.0.1:<port> on the homelab, where `tailscale serve` (HTTPS for this machine's Tailscale name) sends what it
+    takes: the glasses' routes only (their Host, the name it keeps, checked by glasses.host_ok); nothing else here."""
+
+    def _ours(self):
+        return urlparse(self.path).path.startswith("/api/glasses/")
+
+    def do_GET(self):
+        return super().do_GET() if self._ours() else self._error(404, "not found")
+
+    def do_POST(self):
+        if not self._ours():
+            self.close_connection = True  # (its body is never read)
+            return self._error(404, "not found")
+        return super().do_POST()
+
+    def do_OPTIONS(self):
+        return super().do_OPTIONS() if self._ours() else self._error(404, "not found")
+
+
+def serve_tailscale_https(port):
+    """(homelab) A second listener, on 127.0.0.1 only, for `tailscale serve --bg <port>` (it proxies only to 127.0.0.1):
+    the glasses through Tailscale HTTPS, which an installed widget and its notifications need (docs/GLASSES.md,
+    WIDGET). Returns the server, or None if that address is taken (the page itself is not affected)."""
+    try:
+        local = ThreadingHTTPServer(("127.0.0.1", port), TailscaleHandler)
+    except OSError as e:
+        print(f"(no listener on 127.0.0.1:{port} for Tailscale HTTPS: {e})", flush=True)
+        return None
+    local.daemon_threads = True
+    threading.Thread(target=local.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+    return local
 
 
 PAGE_GONE = """<!doctype html><meta charset=utf-8><title>NUauto</title>
@@ -3535,11 +3592,13 @@ def main_remote_demo(argv):
     APP.port, APP.remote_host = SERVER.server_address[1], host
     review.PORT = APP.port
     locks = review.demo_setup()  # noqa: F841 (held while it runs)
+    local = serve_tailscale_https(0)  # (demo: the Tailscale HTTPS listener on a port of its own, for test_glasses)
     write_lock()
     threading.Thread(target=APP.monitor, daemon=True).start()
     link = review.make_pairing("demo")
     print(json.dumps({"url": link, "port": APP.port, "demo": True, "remote": True, "state_dir": config.STATE_DIR,
-                      "glasses_code": review.make_code("demo glasses")}), flush=True)
+                      "glasses_code": review.make_code("demo glasses"),
+                      "tailscale_port": local.server_address[1] if local else None}), flush=True)
     shots = None
     if "--screenshots" in argv:
         i = argv.index("--screenshots")

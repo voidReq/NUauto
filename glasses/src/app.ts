@@ -15,7 +15,7 @@ import type { Glasses, Status } from './glasses'
 import type { Gesture } from './input'
 import { clip, HEAD_MAX, listItems, MENU_HOME, MENU_REFRESH, MENU_WAITING, pages, type Page } from './layout'
 import { PROTOCOL, type Act, type ActResult, type Attention, type Card, type Item, type Screen, type Talk } from './protocol'
-import { keyName, type Store } from './store'
+import { keyName, WIDGET, type Store } from './store'
 
 export const HOLD_MS = 1000 // press this long, then let go, to approve a Submit
 export const HOLD_GIVE_UP_MS = 15_000 // no "let go" by then: nothing approved
@@ -119,6 +119,8 @@ export class App {
   private strayAt = 0 // sound while nobody talks: the microphone was turned off then
   onChange: (v: View) => void = () => {}
   log: (msg: string) => void = () => {}
+  alias = '' // the build's earlier address for the same homelab (http, before HTTPS): a key kept for it is used here
+  private widgetTried = false // asked for the widget's token this run (after the first read that worked)
 
   constructor(private glasses: Glasses, public api: Api, private store: Store) {}
 
@@ -129,12 +131,31 @@ export class App {
   // ------------------------------------------------------------ starting, pairing
 
   async start(): Promise<void> {
+    this.widgetTried = false
     this.api.key = (await this.store.get(keyName(this.api.base))) || null
+    if (!this.api.key && this.alias && this.alias !== this.api.base) { // (the same homelab, now through HTTPS)
+      this.api.key = (await this.store.get(keyName(this.alias))) || null
+      if (this.api.key) await this.store.set(keyName(this.api.base), this.api.key)
+    }
     this.stack = [newFrame('home')]
     this.overlay = null
     if (!this.api.key) return this.setProblem({ kind: 'unpaired', text: UNPAIRED_TEXT })
     this.render(true)
     await this.load(this.top, false)
+  }
+
+  /** The Dashboard widget's token (read-only; docs/GLASSES.md, WIDGET), kept in this app's storage, where the Even
+   * app's widget reads it (widget/manifest.json). Asked once a run, after the first read that worked; refused (an
+   * older homelab) or lost: the next run asks again. */
+  private async linkWidget(): Promise<void> {
+    try {
+      const r = await this.api.act({ do: 'widget' })
+      if (typeof r.token === 'string' && r.token && (await this.store.get(WIDGET)) !== r.token) {
+        await this.store.set(WIDGET, r.token)
+      }
+    } catch (e) {
+      this.log(`widget not linked: ${(e as Error)?.message || e}`)
+    }
   }
 
   /** Pair with a code from `nuauto glasses pair` (the phone's page). Throws ApiError with the homelab's words. */
@@ -149,6 +170,7 @@ export class App {
 
   async forget(): Promise<void> {
     await this.store.set(keyName(this.api.base), '')
+    await this.store.set(WIDGET, '') // (its widget says it needs setup: Even's own words)
     this.api.key = null
     this.stack = [newFrame('home')]
     this.overlay = null
@@ -202,6 +224,10 @@ export class App {
     }
     f.loading = false
     this.failures = 0
+    if (!this.widgetTried && this.api.key) {
+      this.widgetTried = true
+      void this.linkWidget()
+    }
     const hadProblem = !!this.problem
     const wasStale = this.stale
     this.problem = null

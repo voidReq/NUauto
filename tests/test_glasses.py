@@ -5,7 +5,9 @@ made-up assistant sessions) and checks: the glasses' own key (a Bearer header, k
 works nowhere else; CORS on these routes only; the one-time codes and their try limit; every screen within the glasses'
 limits (20 items of 60 characters, cards to 990 characters and texts to 4000, plain ASCII); approve and undo from a review card; the assistant
 sessions (approving a Submit takes the plugin's hold and the approval's id); voice answers (a clip in, the reply screen
-out, Send only by its id; the demo's fake Whisper); a demo Apply run's question answered from the glasses, then Stop. No network: everything runs on demo.py's fakes. (The plugin itself: glasses/tests, and
+out, Send only by its id; the demo's fake Whisper); starting an assistant (the queue, Start now's refusals; its taps in process); the Dashboard widget (its
+own token, read-only) and notifications (Even's recipient id, linked by the widget; one at a time, taken ones not
+again); the Host through Tailscale HTTPS; a demo Apply run's question answered from the glasses, then Stop. No network: everything runs on demo.py's fakes. (The plugin itself: glasses/tests, and
 test_glasses_ui.py.)
 """
 import http.client
@@ -25,25 +27,28 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from nuauto import glasses  # noqa: E402
 
 STATE = tempfile.mkdtemp(prefix="nuauto-test-glasses-")
-ENV = {**os.environ, "NUAUTO_DEMO_HEADLESS": "1", "NUAUTO_DEMO_PACE": "0.02", "PYTHONUNBUFFERED": "1", "TMPDIR": STATE}
+TS_NAME = "glasses-test.tail0000.ts.net"  # (this machine's Tailscale name, as the demo takes it: glasses.https_host)
+ENV = {**os.environ, "NUAUTO_DEMO_HEADLESS": "1", "NUAUTO_DEMO_PACE": "0.02", "PYTHONUNBUFFERED": "1", "TMPDIR": STATE,
+       "NUAUTO_DEMO_TS_NAME": TS_NAME}
 srv = subprocess.Popen([sys.executable, "-m", "nuauto", "gui", "--demo", "--remote", "--no-open"], env=ENV, cwd=ROOT,
                        stdout=subprocess.PIPE, stderr=open(os.path.join(STATE, "stderr.log"), "w"), text=True)
 ready = json.loads(srv.stdout.readline())
 PORT, LINK, DEMO_DIR, CODE = ready["port"], ready["url"], ready["state_dir"], ready["glasses_code"]
+TS_PORT = ready["tailscale_port"]  # (127.0.0.1, where `tailscale serve` would send what it takes)
 HOST = f"127.0.0.1:{PORT}"
 ORIGIN = f"http://{HOST}"
 APP_ORIGIN = "https://plugin.example"  # (where the Even app serves the plugin: another site)
 assert re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}", CODE), CODE
 
 
-def request(method, path, body=None, headers=None, raw=None):
+def request(method, path, body=None, headers=None, raw=None, port=None):
     h = {"Host": HOST, **(headers or {})}
     data = raw
     if body is not None:
         data = json.dumps(body)
         h.setdefault("Content-Type", "application/json")
         h.setdefault("X-NUauto", "1")
-    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
+    c = http.client.HTTPConnection("127.0.0.1", port or PORT, timeout=60)
     c.request(method, path, body=data, headers=h)
     r = c.getresponse()
     out = r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
@@ -103,6 +108,15 @@ def eventually(check, what, seconds=60):
             return got
         time.sleep(0.3)
     raise AssertionError(f"timed out waiting for: {what}")
+
+
+def widget_post(path, body=None, headers=None, raw=None):
+    """The Even app's own requests (its widget, its notification poll), with the headers Even's docs give: JSON, no
+    key, no X-NUauto."""
+    ctype = "application/json; charset=utf-8" if path.endswith("/notify") else "application/json"
+    h = {"Content-Type": ctype, "Accept": "application/json", "X-EvenHub-Plugin-Version": "0.3.0", **(headers or {})}
+    status, hdrs, data = request("POST", path, raw=raw if raw is not None else json.dumps(body or {}), headers=h)
+    return status, hdrs, (json.loads(data) if data[:1] in (b"{", b"[") else data)
 
 
 def browser_key(name):
@@ -167,8 +181,10 @@ try:
     assert [(d["name"], d.get("kind")) for d in devs] == [("test glasses", "glasses"), ("phone", "browser")], devs
     assert KEY not in json.dumps(devs)
 
-    # ---- home: the week, what waits on you first, the review lists, Today
-    home = screen("home")
+    # ---- home: the week, what waits on you first, the review lists, Today (the assistant's queue is read behind the
+    # first one: its count shows once it is in)
+    home = eventually(lambda: (lambda h: h if any(i["label"].startswith("Start an assistant (") for i in h["items"])
+                               else None)(screen("home")), "the home screen with the queue's count")
     assert home["title"].startswith("NUauto | ") and "wk" in home["title"] and home["poll"] > 0
     labels = [i["label"] for i in home["items"]]
     assert labels[0].startswith("Waiting on you (") and home["items"][0]["go"] == "waiting", labels
@@ -301,6 +317,106 @@ try:
     assert "approve or decline it first" in act(send_a, expect=409)["error"]
     assert "gone" in act({**send_a, "slot": int(slot), "key": skey}, expect=409)["error"]  # (a clip is its session's only)
 
+    # ---- starting an assistant: the queue (its first read behind the home screen); every demo slot is busy
+    assert any(i["label"].startswith("Start an assistant") and i["go"] == "start" for i in screen("home")["items"])
+    start = screen("start")
+    assert start["title"] == "Start an assistant | 0 of 3 free" and start["poll"] == glasses.START_POLL, start["title"]
+    assert start["items"][0] == {"label": "All 3 assistants are working", "go": "waiting"}, start["items"]
+    assert start["items"][-1]["label"].startswith("Not now: ") and start["items"][-1]["go"] == "start/why"
+    why = screen("start/why")
+    assert "WAITING" in why["text"] and why["actions"] == [{"label": "Back", "local": "back"}], why["text"]
+    eventually(lambda: any(i["label"] == "Start an assistant (0 ready)" for i in screen("home")["items"]),
+               "the home screen's count")
+    queued = json.loads(request("GET", "/api/company", headers={"Cookie": f"nuauto_review={cookie}"})[2]).get("queue") or {}
+    waiting_row = next(k for k, r in (queued.get("rows") or {}).items() if r.get("group") == "wait")
+    row_screen = screen(f"start/{waiting_row}")
+    assert "Now: " in row_screen["text"] and [a["label"] for a in row_screen["actions"]] == ["Back"], row_screen
+    tab, row = waiting_row.split("-")
+    assert act({"do": "start", "tab": tab, "row": int(row)}, expect=409)["error"].startswith("Not started: ")
+    running_row = next(k for k, r in queued["rows"].items() if r.get("group") == "running")
+    assert [a["label"] for a in screen(f"start/{running_row}")["actions"]] == ["Waiting on you", "Back"]
+    assert "DO IT ON THE LAPTOP" in why["text"] and "Helix Semiconductor" in why["text"]   # (each group, with why)
+    assert act({"do": "start", "tab": "nope", "row": 3}, expect=409)["error"] == "Unknown row."
+    assert screen("start/other-99999")["title"] == "Ended"                      # (not in the queue)
+    assert request("GET", "/api/glasses/screen?id=start/x-1", headers=bearer(KEY))[0] == 404
+
+    # ---- the Dashboard widget: the Even app asks with the widget's own token (never the key): read-only text
+    status, headers, w = widget_post("/api/glasses/widget", {})
+    assert status == 200 and w["main"] == "Not linked" and "Open NUauto" in w["list"], w
+    assert widget_post("/api/glasses/widget", {"token": KEY})[2]["main"] == "Not linked"       # (the key is no token)
+    token = act({"do": "widget"})["token"]
+    assert token == act({"do": "widget"})["token"] and token != KEY and len(token) >= 40      # (the same each time)
+    assert request("POST", "/api/glasses/act", {"do": "widget"}, headers={"Cookie": f"nuauto_review={cookie}"})[0] == 403
+    status, headers, w = widget_post("/api/glasses/widget", {"token": token})
+    assert status == 200 and headers["cache-control"] == "no-store", (status, headers)
+    manifest = json.load(open(os.path.join(ROOT, "glasses", "widget", "manifest.json")))
+    assert sorted(w) == sorted(manifest["data"]["responseMap"]) == sorted(manifest["bindings"]), w  # (every box filled)
+    assert w["head"].startswith("NUauto | ") and w["main"] == "3 wait on you", w
+    assert w["list"].split("\n")[0] == "Acme Robotics: approve submit?", w["list"]
+    assert w["foot"].startswith("Week ") and "Total " in w["foot"] and w["side"].startswith("To review:"), w
+    assert all(plain(v) and len(v) <= glasses.WIDGET_MAX for v in w.values()), w
+    layout = json.load(open(os.path.join(ROOT, "glasses", "widget", "layout.json")))
+    for view in ("card", "expanded"):
+        boxes = {t["containerName"] for t in layout[view]["textObject"]}
+        assert boxes <= set(manifest["bindings"]) and len(boxes) == layout[view]["containerTotalNum"] <= 8, boxes
+    assert widget_post("/api/glasses/widget", raw="token=x", headers={"Content-Type": "text/plain"})[0] == 403
+    assert widget_post("/api/glasses/widget", raw="[1]")[0] == 400
+    assert widget_post("/api/glasses/widget", raw="x" * 40_000)[0] == 403
+    assert widget_post("/api/glasses/widget", {"token": token}, headers={"Host": f"evil:{PORT}"})[0] == 403
+    assert widget_post("/api/glasses/widget", {"token": token}, headers={"Host": "glasses.example.ts.net"})[0] == 403
+
+    # ---- through Tailscale HTTPS: `tailscale serve` proxies only to 127.0.0.1 and keeps the Host it took (this
+    # machine's Tailscale name). There, the glasses' routes only; on the page's own address, that name opens them only
+    ts = {"Host": TS_NAME}
+    assert request("GET", "/api/glasses/screen?id=home", headers={**bearer(KEY), **ts}, port=TS_PORT)[0] == 200
+    assert request("POST", "/api/glasses/widget", raw=json.dumps({"token": token}), port=TS_PORT,
+                   headers={**ts, "Content-Type": "application/json"})[0] == 200
+    assert request("GET", "/api/glasses/screen?id=home", headers={**bearer(KEY), "Host": f"{TS_NAME}:443"},
+                   port=TS_PORT)[0] == 200
+    for method, path in (("GET", "/"), ("GET", "/api/state"), ("GET", "/static/app.js"), ("POST", "/api/action"),
+                         ("POST", "/pair"), ("OPTIONS", "/api/state")):
+        assert request(method, path, headers={**ts, "Cookie": f"nuauto_review={cookie}", "Origin": f"https://{TS_NAME}"},
+                       raw="{}", port=TS_PORT)[0] == 404, (method, path)
+    assert request("GET", "/api/glasses/screen?id=home", headers={**bearer(KEY), "Host": "evil.example"},
+                   port=TS_PORT)[0] == 403
+    assert request("GET", "/api/glasses/screen?id=home", headers={**bearer(KEY), "Host": f"127.0.0.1:{TS_PORT}"},
+                   port=TS_PORT)[0] == 403
+    assert request("GET", "/api/glasses/screen?id=home", headers={**bearer(KEY), **ts})[0] == 200
+    assert request("GET", "/api/state", headers={"Cookie": f"nuauto_review={cookie}", **ts})[0] == 403
+    assert request("GET", "/api/glasses/screen?id=home", headers={**bearer(KEY), "Host": f"{TS_NAME}:8443"})[0] == 403
+
+    # ---- notifications: Even's poll asks with its recipient id alone, so only one a widget request brought counts
+    RID = "rid-0123456789-test"
+    assert widget_post("/api/glasses/notify", {"receivedIds": []})[2] == {"notification": None}
+    assert widget_post("/api/glasses/notify", {"receivedIds": []},
+                       headers={"X-EvenHub-Recipient-Id": RID})[2] == {"notification": None}           # (not linked)
+    widget_post("/api/glasses/widget", {"token": "x" * 43}, headers={"X-EvenHub-Recipient-Id": RID})  # (no device's)
+    assert widget_post("/api/glasses/notify", {"receivedIds": []},
+                       headers={"X-EvenHub-Recipient-Id": RID})[2] == {"notification": None}
+    widget_post("/api/glasses/widget", {"token": token}, headers={"X-EvenHub-Recipient-Id": RID})   # links it
+
+    def notified(got):
+        status, headers, n = widget_post("/api/glasses/notify", {"receivedIds": got}, headers={"X-EvenHub-Recipient-Id": RID})
+        assert status == 200 and headers["cache-control"] == "no-store", (status, headers)
+        return n["notification"]
+    first = notified([])
+    assert first["available"] is True and first["title"] == "Acme Robotics" and "Ready to submit" in first["description"]
+    assert plain(first["description"]) and len(first["id"]) <= 256 and notified([])["id"] == first["id"]  # (the head stays)
+    second = notified([first["id"]])
+    assert second["id"] != first["id"] and second["title"] in ("Beacon Systems", "Cobalt Labs"), second
+    third = notified([second["id"]])                                              # (taken ones are kept: not again)
+    assert third["id"] not in (first["id"], second["id"]) and {second["title"], third["title"]} == {"Beacon Systems",
+                                                                                                    "Cobalt Labs"}
+    assert notified([third["id"]]) is None and notified([]) is None
+    assert widget_post("/api/glasses/notify", {"receivedIds": "x"},
+                       headers={"X-EvenHub-Recipient-Id": RID})[2] == {"notification": None}  # (odd bodies: no harm)
+    assert widget_post("/api/glasses/notify", raw="x", headers={"X-EvenHub-Recipient-Id": RID,
+                                                                "Content-Type": "text/plain"})[0] == 403
+    RID2 = "rid-earlier-test-build"  # (Even's earlier test builds sent X-EvenHub-Device-SN)
+    widget_post("/api/glasses/widget", {"token": token}, headers={"X-EvenHub-Device-SN": RID2})
+    assert widget_post("/api/glasses/notify", {"receivedIds": []},
+                       headers={"X-EvenHub-Device-SN": RID2})[2]["notification"]["title"] == "Acme Robotics"
+
     # ---- an Apply run here (started from the phone: never from the glasses), its question answered from them, Stop
     status, _, data = request("POST", "/api/action", {"kind": "apply"}, headers={"Cookie": f"nuauto_review={cookie}",
                                                                                "Origin": ORIGIN})
@@ -339,8 +455,92 @@ try:
     status, _, data = request("POST", "/api/glasses/pair", {"code": "YYYY-YYYY", "name": "x"})
     assert status == 409 and "Too many wrong codes" in json.loads(data)["error"], data
     assert screen("home")["kind"] == "menu"                                     # (a paired device is not affected)
+
+    # ---- unpaired (the page's Settings > Paired devices): its widget token and recipient id are good for nothing
+    gid = next(d["id"] for d in devs if d.get("kind") == "glasses")
+    assert request("POST", "/api/action", {"kind": "unpair", "args": {"id": gid}},
+                   headers={"Cookie": f"nuauto_review={cookie}", "Origin": ORIGIN})[0] == 200
+    assert widget_post("/api/glasses/widget", {"token": token})[2]["main"] == "Not linked"
+    assert widget_post("/api/glasses/notify", {"receivedIds": []},
+                       headers={"X-EvenHub-Recipient-Id": RID})[2] == {"notification": None}
+    assert request("GET", "/api/glasses/screen?id=home", headers=bearer(KEY))[0] == 403
 finally:
     srv.terminate()
     srv.wait(timeout=30)
+
+# ---- in process: Start's taps when a slot is free (the demo's three sessions fill every slot), through the page's own
+# Start now (gui.remote_assist_start: its refusals come back as they are)
+import types  # noqa: E402
+
+
+class Refused(Exception):
+    pass
+
+
+calls = []
+QUEUE = {"free": 1, "groups": [{"key": "ready", "title": "Ready: start it yourself", "what": ""},
+                               {"key": "wait", "title": "Waiting", "what": "a slot, its job site or the weekly cap"}],
+         "rows": {"other-4": {"group": "ready", "text": "ready to start", "start": True, "order": 0,
+                              "company": "Acme Robotics", "title": "Embedded Software Intern"},
+                  "jobs-7": {"group": "wait", "text": "its job site has a session", "start": False, "order": 1,
+                             "company": "Willow Devices", "title": "Firmware Co-op"}}}
+fake = types.SimpleNamespace(REMOTE=True, Refused=Refused, NotFound=LookupError, queue_info=lambda **_: QUEUE,
+                             _queue={"data": QUEUE, "at": time.time(), "busy": False}, now=time.time,
+                             assistants=lambda: {"slots": 3, "sessions": []},
+                             remote_assist_start=lambda args: calls.append(args) or {"started": True})
+real_gui, real_assist = glasses._gui, glasses.config.REMOTE_ASSIST
+glasses._gui, glasses.config.REMOTE_ASSIST = (lambda: fake), True
+try:
+    lst = glasses.start_list()
+    assert lst["title"] == "Start an assistant | 1 of 3 free", lst["title"]
+    assert lst["items"] == [{"label": "Acme Robotics: Embedded Software Intern", "go": "start/other-4"},
+                            {"label": "Not now: 1 (why)", "go": "start/why"}], lst["items"]
+    row = glasses.start_row("other-4")
+    go = row["actions"][0]
+    assert go == {"label": "Start it now", "act": {"do": "start", "tab": "other", "row": 4},
+                  "confirm": "Start an assistant on Acme Robotics now?"}, go
+    assert "Nothing is submitted without your OK" in row["text"] and "Other jobs tab, row 4" in row["text"]
+    assert glasses.start_act(go["act"]) == {"toast": "Started Acme Robotics: it shows up in a few seconds", "back": True}
+    assert calls == [{"tab": "other", "row": 4}], calls
+
+    def refuse(args):
+        raise Refused("Not started: its job site has a session (one per site at a time).")
+    fake.remote_assist_start = refuse
+    try:
+        glasses.start_act(go["act"])
+        raise AssertionError("a refused start went through")
+    except Refused as e:
+        assert str(e).startswith("Not started: its job site"), e
+    assert glasses.start_row("jobs-7")["actions"] == [{"label": "Back", "local": "back"}]
+    assert "its job site has a session" in glasses.start_why()["text"]
+    assert glasses.queue_soon() is QUEUE and glasses.queue_soon(read=False) is QUEUE      # (fresh: nothing read)
+    fake._queue["at"] = time.time() - glasses.WIDGET_QUEUE_S - 1
+    assert glasses.queue_soon(glasses.WIDGET_QUEUE_S, read=False) is None                    # (the widget: too old)
+    glasses.config.REMOTE_ASSIST = False
+    assert "is off" in glasses.start_list()["text"]
+finally:
+    glasses._gui, glasses.config.REMOTE_ASSIST = real_gui, real_assist
+
+# ---- the Host through Tailscale HTTPS (`tailscale serve`): this machine's own Tailscale name, port 443 or none
+assert glasses.host_ok("nuauto.tail1234.ts.net", "nuauto.tail1234.ts.net")
+assert glasses.host_ok("NUAUTO.tail1234.ts.net:443", "nuauto.tail1234.ts.net")
+assert not glasses.host_ok("nuauto.tail1234.ts.net:8443", "nuauto.tail1234.ts.net")
+assert not glasses.host_ok("evil.example", "nuauto.tail1234.ts.net") and not glasses.host_ok("x.ts.net", None)
+
+# ---- `glasses build`: the homelab through HTTPS only when it answers there as NUauto's page (else no widget, and why)
+real_local = dict(glasses.config.LOCAL)
+try:
+    glasses.config.LOCAL["glasses_https"] = "https://127.0.0.1:9"  # (nothing listens there)
+    base, why = glasses.homelab_https("http://100.64.0.1:8766")
+    assert base is None and "does not answer as NUauto's page" in why, why
+    glasses.config.LOCAL["glasses_https"] = "http://homelab.example"
+    try:
+        glasses.homelab_https("http://100.64.0.1:8766")
+        raise AssertionError("an http address taken for HTTPS")
+    except SystemExit as e:
+        assert "glasses_https" in str(e), e
+finally:
+    glasses.config.LOCAL.clear()
+    glasses.config.LOCAL.update(real_local)
 
 print("All glasses checks passed.")

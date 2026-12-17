@@ -281,3 +281,8 @@ By hand:
    faster-whisper, pinned (pyproject's "voice" extra), from releases at least a week old, fetches its model (~480 MB, into
    the homelab's ~/.cache/huggingface) and tries it once). deploy.py's reinstall (plain `-e`, no extras) keeps it: uv pip
    install never removes a package. Nothing to restart: nuauto-web starts the Whisper worker when a clip comes.
+9. For the glasses' Dashboard widget and notifications in an installed build (docs/GLASSES.md, WIDGET AND
+   NOTIFICATIONS), on the homelab: `tailscale serve --bg 8766` (HTTPS for its Tailscale name, tailnet only, to
+   127.0.0.1:8766, where nuauto-web answers the glasses' routes only). The first time, Tailscale asks you to turn on
+   HTTPS certificates (the machine's Tailscale name then shows in public certificate logs). Then `nuauto glasses build`
+   on the laptop finds it by itself.
