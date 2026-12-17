@@ -2,7 +2,8 @@
 port (another site: its requests are cross-origin, as from the Even app). Run: python tests/test_glasses_ui.py
 
 Pairs with a code from the page's form, then: home, a review card approved and undone, Waiting on you, a session, the
-Submit review (read to its end, a hold let go early, a hold that approves), and the phone's own buttons. Each gesture
+Submit review (read to its end, a hold let go early, a hold that approves), the phone's own buttons, and a voice answer
+(hold, talk, let go: the demo's fake Whisper; Send). Each gesture
 goes through the same path as the glasses' (raw events, the filter, the app); one touch is sent twice, as the glasses
 may. Pictures of the screens go to $NUAUTO_GLASSES_SHOTS when set. Skipped when the app's packages are not installed.
 """
@@ -177,6 +178,29 @@ try:
         page.click("#m-body button.item >> nth=0")
         page.wait_for_function("() => window.__glasses.state().kind === 'text'")
         assert page.locator("#b-hold").is_hidden()  # (only where a hold does something)
+
+        # ---- a voice answer (the demo's fake Whisper: it says what it heard): a session that waits for your answer,
+        # hold the ring, talk, let go; what it heard shows; Send (the demo has no terminal to type into)
+        page.click("#b-back")
+        page.wait_for_function("() => window.__glasses.state().kind === 'list'")
+        choose("Beacon Systems: answer it")
+        wait_head("Beacon Systems: answer it")
+        assert "hold the ring and talk" in state()["text"], state()["text"]
+        assert page.locator("#b-hold").is_visible() and "Hold and talk" in page.inner_text("#b-hold")
+        page.evaluate("window.__glasses.press('hold')")
+        page.wait_for_function("() => window.__glasses.state().micOpen")
+        page.evaluate("window.__glasses.speak(2)")
+        wait_head("Listening 0:0")
+        assert "Let go of the ring" in state()["text"]
+        shot(page, "09-listening")
+        page.evaluate("window.__glasses.press('release')")
+        wait_head("Beacon Systems: your answer")
+        assert "(The demo writes nothing down.) You talked for 2.0 s" in state()["text"], state()["text"]
+        assert not state()["micOpen"]
+        shot(page, "10-your-answer")
+        press("tap")
+        choose("Send it")
+        page.wait_for_function("() => window.__glasses.state().text.includes('The demo has no assistant to type into')")
         b.close()
     assert not [e for e in errors if "favicon" not in e], errors
 finally:

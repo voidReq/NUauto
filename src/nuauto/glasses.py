@@ -9,6 +9,9 @@ gui.py serves it in REMOTE mode (nuauto-web on the homelab, and the demo homelab
   POST /api/glasses/act {"do": ...}                        one action -> {"toast", "undo", "done", "go", "back"}
   POST /api/glasses/pair {"code", "name"}                  a pairing code (make_code) -> {"key"}; the only route
                                                            without a key
+  POST /api/glasses/voice?slot=&key=[&clip=][&rate=]       a clip from the glasses' microphone (raw 16-bit PCM) ->
+                                                           {"go": "reply/..."}: what Whisper heard, to read and Send
+                                                           (voice.py; docs/GLASSES.md, VOICE)
 
 The glasses are another site (the Even app's page), so no cookie: they send their key as "Authorization: Bearer <key>",
 a device of kind "glasses" (review.pair), good only on /api/glasses/* (a browser's cookie is not taken there). CORS is
@@ -19,7 +22,9 @@ A screen: {"id", "title", "kind": "menu" | "deck" | "text", "items" (menu), "car
 "read_to_end" (the text must be scrolled to its end before the hold works), "poll" (seconds between reads while shown;
 0 = never), "attention" (what waits on you, for every screen's top line), "protocol", "version" (a hash: unchanged =
 nothing to redraw). An item or action: {"label", "go": <screen id>} | {"label", "act": {...}, "confirm": "<question>"}
-| {"label", "local": "next" | "back"}. All text is plain ASCII (the glasses' one font drops anything else without a
+| {"label", "local": "next" | "back"} | {"label", "voice": <talk>} (start talking; a tap stops). "talk" (text: hold the
+ring and talk, let go to stop): {"slot", "key"[, "clip": the answer it adds to]}; only to an app that reads screens with
+v=VOICE_PROTOCOL or later (an older one shows "update app"). All text is plain ASCII (the glasses' one font drops anything else without a
 word), clipped to what the glasses take (LIST_MAX items of ITEM_MAX characters) and TEXT_LONG characters of text,
 which the app shows a screen at a time (glasses/src/layout.ts pages).
 
@@ -27,7 +32,9 @@ which the app shows a screen at a time (glasses/src/layout.ts pages).
   nuauto glasses build [--demo]    build and pack the glasses app (laptop): work/glasses/nuauto-<version>.ehpk
   nuauto glasses dev [--demo]      serve it for the Even app's Scan QR, over Tailscale (laptop); prints the QR
   nuauto glasses sim [--demo]      open it in Even's simulator (laptop)
---demo: against the demo homelab page on this computer (made-up data, nothing real), started for you.
+  nuauto glasses voice setup|test  voice answers: Whisper on the homelab (voice.py)
+--demo: against the demo homelab page on this computer (made-up data, nothing real), started for you. --voice (with
+--demo): the demo writes what you say down for real (faster-whisper on this computer: voice setup --here).
 """
 import hashlib
 import json
@@ -43,8 +50,10 @@ import unicodedata
 from urllib.parse import urlencode
 
 from nuauto import config
+from nuauto import voice
 
-PROTOCOL = 1
+PROTOCOL = 2         # 2: voice answers (talk, voice items, reply screens)
+VOICE_PROTOCOL = 2   # the app's own protocol (v= on its reads) from which it can talk
 LIST_MAX = 20        # items in a glasses list (the firmware's limit)
 ITEM_MAX = 60        # characters per list item (the firmware takes 63 bytes)
 TEXT_MAX = 990       # a review card's text: about three screens (the whole posting is its Details)
@@ -59,6 +68,10 @@ DEMO_PORT = 8767     # `glasses dev --demo`: the demo homelab page on this compu
 DEV_PORT = 5173      # `glasses dev`: the plugin's dev server (Vite), for the Even app's Scan QR
 SIM_PORT = 9898      # `glasses sim`: the simulator's automation API (screenshots, input, console)
 GLASSES_DIR = os.path.join(config.PROJECT_DIR, "glasses")  # the plugin's source (a source checkout only)
+CLIP_KEEP_S = 1800   # a written-down answer waits this long for its Send
+VOICE_MAX_BODY = voice.MAX_SECONDS * 48000 * 2 + 4096  # a clip's bytes: 60 s, even at a rate 3x the glasses' 16 kHz
+CLIPS_MAX = 20
+TALK_STATES = ("waiting", "working")  # a session you can say something to (not while a Submit or its terminal asks)
 REASONS = (("closed", "It has closed"), ("duplicate", "A duplicate"), ("location", "Bad location"),
            ("other", "Another reason"))
 
@@ -138,6 +151,7 @@ def screen(sid, q=None):
     """One screen for the glasses (the module's doc)."""
     gui, q = _gui(), q or {}
     sid = str(sid or "home")
+    client = int(q["v"]) if str(q.get("v") or "").isdigit() else 1
     name, _, rest = sid.partition("/")
     if sid == "home":
         out = home()
@@ -149,8 +163,12 @@ def screen(sid, q=None):
         out = job(rest)
     elif sid == "waiting":
         out = waiting()
-    elif name in ("session", "submit", "drop") and re.fullmatch(r"[1-9]/[0-9a-f]{16}", rest):
-        out = {"session": session, "submit": submit, "drop": drop}[name](*rest.split("/"))
+    elif name == "session" and re.fullmatch(r"[1-9]/[0-9a-f]{16}", rest):
+        out = session(*rest.split("/"), talk_ok=client >= VOICE_PROTOCOL)
+    elif name in ("submit", "drop") and re.fullmatch(r"[1-9]/[0-9a-f]{16}", rest):
+        out = {"submit": submit, "drop": drop}[name](*rest.split("/"))
+    elif name == "reply" and re.fullmatch(r"[1-9]/[0-9a-f]{16}/[0-9a-f]{12}", rest):
+        out = reply(*rest.split("/"))
     elif sid == "run":
         out = run()
     elif sid == "ping":  # (only the attention line: what screens that don't poll themselves read now and then)
@@ -370,8 +388,14 @@ def gone(what="That session has ended."):
             "actions": [{"label": "Back", "local": "back"}]}
 
 
-def session(slot, key):
-    """One assistant session: what it says, and the End menu."""
+def talk(slot, key, clip_id=None):
+    """Where a spoken answer goes (a screen's "talk", an item's "voice"): the session, and the answer it adds to."""
+    return {"slot": int(slot), "key": key, **({"clip": clip_id} if clip_id else {})}
+
+
+def session(slot, key, talk_ok=False):
+    """One assistant session: what it says, and the End menu. talk_ok (an app that can): your answer by voice, when
+    voice answers are set up (voice.py) and the session can take one (TALK_STATES)."""
     review = _review()
     s = _session(slot, key)
     if not s:
@@ -379,6 +403,7 @@ def session(slot, key):
     v = review.view(s)
     word = v["status"]
     base = {"slot": int(slot), "key": key}
+    can_talk = talk_ok and word in TALK_STATES and voice.unavailable() is None
     since = (s.get("attention") or {}).get("since")
     lines = [": ".join(x for x in (v.get("company"), v.get("title")) if x), v.get("where") or "",
              (v.get("text") or "") + (f" (since {time.strftime('%H:%M', time.localtime(float(since)))})"
@@ -386,10 +411,18 @@ def session(slot, key):
     if word == "prompt":
         lines.append("Answer it in its terminal: on your phone (NUauto's page) or laptop.")
     elif word == "waiting":
-        lines.append("It needs a typed answer: reply on your phone (NUauto's page).")
+        lines.append("It needs your answer: hold the ring and talk, let go when done (or reply on your phone)."
+                     if can_talk else "It needs a typed answer: reply on your phone (NUauto's page).")
+        if talk_ok and not can_talk:
+            lines.append(voice.unavailable() or "")
     if v.get("message"):
         lines += ["", v["message"]]
     actions = []
+    if can_talk:
+        actions.append({"label": "Answer by voice" if word == "waiting" else "Tell it something by voice",
+                        "voice": talk(slot, key)})
+        if not voice.fake():
+            voice.WORKER.warm()  # (Whisper loads while you talk)
     a = v.get("approval")
     if a and a.get("answered"): # (until the agent moves on, its state still says it asks)
         lines += ["", f"Submit answered: {a['answered']} (by {a.get('by') or 'you'}). The agent picks it up in a moment."]
@@ -416,7 +449,106 @@ def session(slot, key):
     actions.append({"label": "Back", "local": "back"})
     status = "Submit answered" if a and a.get("answered") else SHORT.get(word, word)
     return {"title": f"{v.get('company') or ''}: {status}", "kind": "text",
-            "text": clip("\n".join(x for x in lines if x is not None), TEXT_LONG), "actions": unique(actions), "poll": 4}
+            "text": clip("\n".join(x for x in lines if x is not None), TEXT_LONG), "actions": unique(actions), "poll": 4,
+            **({"talk": talk(slot, key)} if can_talk else {})}
+
+
+# ---------------------------------------------------------------- voice answers (voice.py writes them down)
+
+_clips = {}  # id -> {"device", "slot", "key", "text", "at"}: answers written down, waiting for their Send
+_clips_lock = threading.Lock()
+
+
+def _device_id():
+    return (getattr(_gui().REQUEST, "device", None) or {}).get("id")
+
+
+def keep_clip(slot, key, text):
+    """An answer written down, for its reply screen and its Send: kept CLIP_KEEP_S, for these glasses and this session
+    only, in memory only (a restart forgets it)."""
+    cid, now = os.urandom(6).hex(), time.time()
+    with _clips_lock:
+        for k in [k for k, c in _clips.items() if now - c["at"] > CLIP_KEEP_S]:
+            del _clips[k]
+        while len(_clips) >= CLIPS_MAX:
+            del _clips[min(_clips, key=lambda k: _clips[k]["at"])]
+        _clips[cid] = {"device": _device_id(), "slot": int(slot), "key": key, "text": text, "at": now}
+    return cid
+
+
+def _clip(cid, slot, key):
+    """The answer cid, if it is these glasses' and this session's and still kept; else None."""
+    with _clips_lock:
+        c = _clips.get(str(cid or ""))
+    if not c or time.time() - c["at"] > CLIP_KEEP_S or c["device"] != _device_id() or \
+            str(c["slot"]) != str(slot) or c["key"] != key:
+        return None
+    return c
+
+
+def voice_clip(q, pcm):
+    """A clip from the glasses' microphone (gui: POST /api/glasses/voice?slot=&key=[&clip=][&rate=]) -> {"go": the
+    reply screen showing what Whisper heard}. clip: an answer of this session it adds to (Add more)."""
+    gui, review = _gui(), _review()
+    why = voice.unavailable()
+    if why:
+        raise gui.Refused(why)
+    slot, key = str(q.get("slot") or ""), str(q.get("key") or "")
+    ok = re.fullmatch(r"[1-9]", slot) and re.fullmatch(r"[0-9a-f]{16}", key)
+    if not ok or not _session(slot, key):
+        raise gui.Refused("That session has ended.")
+    old = None
+    if q.get("clip"):
+        old = _clip(q["clip"], slot, key)
+        if not old:
+            raise gui.Refused("That answer is gone: talk again.")
+    try:
+        text = voice.transcribe(pcm, q.get("rate"))
+    except voice.Problem as e:
+        raise gui.Refused(str(e))
+    if not text:
+        raise gui.Refused("Heard nothing: hold the ring and talk again.")
+    full = f"{old['text']} {text}" if old else text
+    if len(full) > review.MAX_REPLY:
+        raise gui.Refused("That is too long for one answer: send what you have, or say it again.")
+    return {"go": f"reply/{slot}/{key}/{keep_clip(slot, key, full)}"}
+
+
+NOT_NOW = {"prompt": "Not sent: its terminal asks something (answer it there first).",
+           "approve": "Not sent: it waits for your Submit answer (approve or decline it first).",
+           "finish": "Not sent: the session ended.", "answered": "Not sent: the session is closing."}
+WAITS = {"prompt": "Its terminal asks something now: answer it there, then Send.",
+         "approve": "It waits for your Submit answer now: approve or decline that first, then Send.",
+         "finish": "The session ended: this can't be sent to it.", "answered": "The session is closing: this can't be "
+         "sent to it."}
+
+
+def reply(slot, key, clip_id):
+    """What Whisper heard: read it, then Send it to the session (typed into its terminal as the page's Reply), say it
+    again, add more, or send nothing."""
+    review = _review()
+    s = _session(slot, key)
+    if not s:
+        return gone()
+    word, _ = review.status(s)
+    company = s["state"].get("company") or s["info"].get("company") or "the job"
+    c = _clip(clip_id, slot, key)
+    if not c:
+        return {"title": f"{company}: answer gone", "kind": "text", "text": "That answer is gone (one waits 30 minutes "
+                "for its Send). Go back and talk again.", "actions": [{"label": "Back", "local": "back"}], "poll": 0}
+    text = (f"YOU SAID:\n{c['text']}\n\nTap: Send it to the assistant, say it again or add more. Or hold the ring and "
+            "talk to add more.")
+    if word not in TALK_STATES:
+        text += "\n\n" + WAITS.get(word, "The session moved on: Send may not work now.")
+    if not voice.fake():
+        voice.WORKER.warm()
+    return {"title": f"{company}: your answer", "kind": "text", "text": clip(glyphs(text), TEXT_LONG), "poll": 10,
+            "talk": talk(slot, key, clip_id),
+            "actions": [{"label": "Send it", "act": {"do": "session", "op": "reply", "slot": int(slot), "key": key,
+                                                     "clip": clip_id}},
+                        {"label": "Say it again", "voice": talk(slot, key)},
+                        {"label": "Add more", "voice": talk(slot, key, clip_id)},
+                        {"label": "Cancel: send nothing", "local": "back"}]}
 
 
 def submit_text(a):
@@ -618,7 +750,7 @@ def act(body):
     raise gui.Refused("Unknown action.")
 
 
-SESSION_OPS = ("approve", "decline", "end_yes", "end_no", "drop", "free", "laptop", "finish")
+SESSION_OPS = ("approve", "decline", "end_yes", "end_no", "drop", "free", "laptop", "finish", "reply")
 
 
 def session_act(body):
@@ -645,8 +777,25 @@ def session_act(body):
         post["answer"] = body.get("answer") if body.get("answer") in ("y", "n", "free", "laptop") else None
         if post["answer"] is None:
             raise gui.Refused("Unknown answer.")
+    if op == "reply":  # (a voice answer: the text written down here, never text from the glasses)
+        c = _clip(body.get("clip"), slot, key)
+        if not c:
+            raise gui.Refused("That answer is gone: talk again.")
+        s = _session(slot, key) if str(slot).isdigit() else None
+        word = review.status(s)[0] if s else None
+        if s and word not in TALK_STATES:
+            raise gui.Refused(NOT_NOW.get(word, "Not sent: the session moved on."))
+        post["text"] = c["text"]
     r = gui.assistant_post(post)
     message = str(r.get("message") or "")
+    if op == "reply":
+        if message == "Sent.":
+            with _clips_lock:
+                _clips.pop(str(body.get("clip")), None)
+            return {"toast": "Sent to the assistant.", "back": True}
+        if config.DEMO and message.startswith("Could not do that"):  # (the demo's sessions have no terminal)
+            message = "The demo has no assistant to type into: on your homelab, Send types it in."
+        return {"toast": line(message, TOAST_MAX) or "Not sent.", "back": False}
     done = bool(r.get("closing")) or message in ("Approved.", "Declined.")
     return {"toast": line(message, TOAST_MAX) or "Done.", "back": done}
 
@@ -745,11 +894,14 @@ def npm_deps():
         subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=GLASSES_DIR, check=True)
 
 
-def start_demo(host, port):
-    """The demo homelab page (made-up data) on this computer, for the glasses to test against: (process, ready)."""
+def start_demo(host, port, real_voice=False):
+    """The demo homelab page (made-up data) on this computer, for the glasses to test against: (process, ready).
+    real_voice: it writes what you say down with Whisper (voice.fake: else it only says what it heard)."""
+    env = {**os.environ, "NUAUTO_DEMO_PACE": os.environ.get("NUAUTO_DEMO_PACE", "0.3")}
+    if real_voice:
+        env["NUAUTO_DEMO_VOICE"] = "1"
     p = subprocess.Popen(config.self_cmd("gui", "--demo", "--remote", "--no-open", "--listen", host, "--port",
-                                         str(port)), stdout=subprocess.PIPE, text=True,
-                         env={**os.environ, "NUAUTO_DEMO_PACE": os.environ.get("NUAUTO_DEMO_PACE", "0.3")})
+                                         str(port)), stdout=subprocess.PIPE, text=True, env=env)
     ready = json.loads(p.stdout.readline() or "{}")
     if not ready.get("port"):
         p.terminate()
@@ -805,7 +957,7 @@ def build(demo=False):
           f"evenhub testers add <your Even account email> --package-id {pid}, and accept the invite.")
 
 
-def dev(demo=False, sim=False):
+def dev(demo=False, sim=False, real_voice=False):
     """The plugin's dev server (Vite) for the Even app's Scan QR over Tailscale (sim: on this computer, in Even's
     simulator), against the homelab's page or (demo) a demo page started here. Ctrl+C stops everything."""
     laptop_only("Serving the glasses app")
@@ -814,7 +966,7 @@ def dev(demo=False, sim=False):
     try:
         code = None
         if demo:
-            p, ready = start_demo(host, DEMO_PORT)
+            p, ready = start_demo(host, DEMO_PORT, real_voice)
             procs.append(p)
             base, code = f"http://{host}:{ready['port']}", ready.get("glasses_code")
         else:
@@ -868,7 +1020,9 @@ def main(argv):
     if cmd == "build":
         return build(demo="--demo" in rest)
     if cmd in ("dev", "sim"):
-        return dev(demo="--demo" in rest, sim=cmd == "sim")
+        return dev(demo="--demo" in rest, sim=cmd == "sim", real_voice="--voice" in rest)
+    if cmd == "voice":
+        return voice.main(rest)
     sys.exit(__doc__)
 
 

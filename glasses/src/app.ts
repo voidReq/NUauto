@@ -6,24 +6,34 @@
 // - a long text shows a screen at a time (layout.pages: the glasses scroll a line a swipe): a swipe past a screen's
 //   end shows the next; past a review card's last, the next card;
 // - approving a Submit takes the whole text read (its last screen shown) and a hold: press for HOLD_MS, then let go.
-//   A lost "let go" approves nothing.
+//   A lost "let go" approves nothing;
+// - a voice answer (a screen with "talk", or an item with "voice"): hold the ring and talk, let go (or tap) when done;
+//   the homelab writes it down and shows it (a reply screen), and only its Send there sends it. The microphone is on
+//   only while you talk (any sound at another time turns it off).
 import { ApiError, type Api } from './api'
 import type { Glasses, Status } from './glasses'
 import type { Gesture } from './input'
 import { clip, HEAD_MAX, listItems, MENU_HOME, MENU_REFRESH, MENU_WAITING, pages, type Page } from './layout'
-import { PROTOCOL, type Act, type ActResult, type Attention, type Card, type Item, type Screen } from './protocol'
+import { PROTOCOL, type Act, type ActResult, type Attention, type Card, type Item, type Screen, type Talk } from './protocol'
 import { keyName, type Store } from './store'
 
 export const HOLD_MS = 1000 // press this long, then let go, to approve a Submit
 export const HOLD_GIVE_UP_MS = 15_000 // no "let go" by then: nothing approved
 export const TOAST_MS = 4000
 export const UNDO_MS = 60_000
-const WAITING_FLOW = /^(waiting|session\/|submit\/|drop\/)/ // (screens where you are already on it: no "! N waiting")
+const WAITING_FLOW = /^(waiting|session\/|submit\/|drop\/|reply\/)/ // (screens where you are on it: no "! N waiting")
 export const QUIET_MS = 2000 // no redraw within this of your last touch
 export const LIST_SETTLE_MS = 1500 // a tap this soon after a list was redrawn by a read is not taken
 export const PING_S = 30 // screens that don't poll: the attention line this often
 export const PREFETCH = 3 // review: read the next cards this many before the end
 export const BACKOFF_S = [2, 4, 8, 15, 30] // offline: tries again after these
+export const TALK_MAX_MS = 60_000 // one answer stops by itself at this (the homelab takes 60 s)
+export const TALK_MIN_MS = 400 // shorter: nothing sent
+export const TALK_TAIL_MS = 300 // after you stop: the last words, still on their way from the glasses
+export const MIC_WAIT_MS = 3000 // no sound from the microphone by then: it says so; by twice this, it gives up
+export const TALK_GUARD_MS = 600 // a tap this soon after the start doesn't stop it (the start's own touch, twice)
+const RATE = 16000 // the glasses' sound: samples a second (16-bit, mono)
+const RATE_SPAN_MS = 1500 // a clip's rate is timed (for the homelab's check) only over this long or more
 
 export const UNPAIRED_TEXT = 'Not paired yet.\nOn your phone, open NUauto in the Even app and type the code from:\n' +
   '  nuauto glasses pair\n(on your laptop). Tap to try again.'
@@ -39,11 +49,29 @@ export type Frame = {
   read: boolean // the text's last screen was shown (read_to_end)
 }
 
+type TalkOverlay = {
+  kind: 'talk'
+  talk: Talk
+  by: 'hold' | 'tap' // let go of the hold / tap: done
+  phase: 'opening' | 'listening' | 'ending' // the microphone turning on / sound coming / the last of it
+  silent: boolean // no sound yet after MIC_WAIT_MS
+  chunks: Uint8Array[]
+  bytes: number
+  started: number
+  first: number // when the first and last sound came, and the last one's size (its rate, as timed here)
+  last: number
+  lastLen: number
+  level: number // dB, for the top line's meter
+  timers: ReturnType<typeof setTimeout>[]
+  ticker: ReturnType<typeof setInterval> | null
+}
+
 type Overlay =
   | { kind: 'actions'; title: string; items: Item[] }
   | { kind: 'confirm'; title: string; items: Item[]; prev: Overlay | null }
   | { kind: 'notice'; title: string; text: string }
   | { kind: 'hold'; act: Act; armed: boolean; timers: ReturnType<typeof setTimeout>[] }
+  | TalkOverlay
 
 export type Problem = { kind: 'offline' | 'unpaired' | 'error'; text: string }
 
@@ -56,6 +84,8 @@ export type View = {
   holding: boolean
   hold: string | null // what a hold would do on this screen (null: nothing)
   needsRead: boolean // the hold waits for the text to be read to its end
+  talk: boolean // a hold on this screen talks (a voice answer)
+  talking: boolean
   attention: Attention
   stale: boolean // the last read failed (the screen may be old)
 }
@@ -84,6 +114,9 @@ export class App {
   private failures = 0
   private decided = new Map<string, Card>()
   private paged = { text: '', more: '', pages: [' '] }
+  private busyText = '' // what the top line says while busy (else "Sending...")
+  private unsent: { talk: Talk; pcm: Uint8Array; rate: number | null } | null = null // a clip the homelab didn't get
+  private strayAt = 0 // sound while nobody talks: the microphone was turned off then
   onChange: (v: View) => void = () => {}
   log: (msg: string) => void = () => {}
 
@@ -125,6 +158,7 @@ export class App {
   stop(): void {
     this.stopped = true
     this.clearPoll()
+    this.dropTalk()
   }
 
   /** The glasses' state: no reads while they are off or not worn; drawn again when they come back. */
@@ -136,8 +170,14 @@ export class App {
       void this.refresh()
     } else if (!was && this.away) {
       this.clearPoll()
+      if (this.overlay?.kind === 'talk') this.endTalk(this.overlay, 'The glasses went away: nothing sent.')
     }
     this.emit()
+  }
+
+  /** The phone put the app away (its page hidden): talking stops, nothing sent (the WebView may be paused now). */
+  hidden(): void {
+    if (this.overlay?.kind === 'talk') this.endTalk(this.overlay, 'NUauto went to the background: nothing sent.')
   }
 
   /** Read the screen now (the phone's page came back, or the network did). */
@@ -256,6 +296,7 @@ export class App {
   private setProblem(p: Problem): void {
     this.problem = p
     if (this.overlay?.kind === 'hold') this.overlay.timers.forEach(clearTimeout)
+    this.dropTalk()
     this.overlay = null
     this.busy = false
     this.render(true)
@@ -309,6 +350,7 @@ export class App {
     if (this.problem) return { head, body: { kind: 'text', text: this.problem.text } }
     const o = this.overlay
     if (o?.kind === 'notice') return { head, body: { kind: 'text', text: o.text } }
+    if (o?.kind === 'talk') return { head, body: { kind: 'text', text: talkText(o) } }
     if (o && o.kind !== 'hold') return { head, body: { kind: 'list', items: o.items.map((i) => i.label) } }
     const f = this.top
     const s = f.screen
@@ -326,9 +368,10 @@ export class App {
   }
 
   headText(): string {
-    if (this.busy) return 'Sending...'
+    if (this.busy) return this.busyText || 'Sending...'
     const o = this.overlay
     if (o?.kind === 'hold') return o.armed ? 'Let go now to approve' : 'Keep holding...'
+    if (o?.kind === 'talk') return talkHead(o)
     if (this.toastText) return this.toastText
     let title: string
     if (this.problem) {
@@ -404,6 +447,7 @@ export class App {
     return {
       page: this.page(), frame: f.id, problem: this.problem, busy: this.busy, holding: this.overlay?.kind === 'hold',
       hold: textShown && s?.hold ? s.hold.label : null, needsRead: !!(textShown && s?.hold && s.read_to_end && !this.isRead(f)),
+      talk: !!(textShown && s?.talk && !s.hold), talking: this.overlay?.kind === 'talk',
       attention: this.attention, stale: this.stale,
     }
   }
@@ -435,6 +479,7 @@ export class App {
     if (g.kind === 'exit') return this.stop()
     if (g.kind === 'covered') {
       this.covered = true
+      if (this.overlay?.kind === 'talk') this.endTalk(this.overlay, "Even's menu opened: nothing sent.")
       return
     }
     if (g.kind === 'uncovered') { // (the page was kept under the OS's layer: only what changed meanwhile is drawn)
@@ -448,6 +493,7 @@ export class App {
     if (g.kind === 'menu') return this.osMenu(g.item ?? 0)
     const o = this.overlay
     if (o?.kind === 'hold') return this.holdGesture(o, g)
+    if (o?.kind === 'talk') return this.talkGesture(o, g)
     if (g.kind === 'release') return
     if (this.busy) return
     if (this.problem) {
@@ -519,7 +565,18 @@ export class App {
   }
 
   choose(it: Item): void {
-    if (it.local === 'cancel') return this.closeOverlay()
+    if (it.local === 'cancel') {
+      this.unsent = null
+      return this.closeOverlay()
+    }
+    if (it.local === 'resend') { // (a clip the homelab didn't get, sent again)
+      const u = this.unsent
+      this.overlay = null
+      this.unsent = null
+      if (u) void this.sendClip(u.talk, u.pcm, u.rate)
+      else this.render(true)
+      return
+    }
     if (it.local === 'back' || it.local === 'close') {
       this.overlay = null
       return this.back()
@@ -531,6 +588,10 @@ export class App {
     if (it.go) {
       this.overlay = null
       return this.open(it.go)
+    }
+    if (it.voice) {
+      this.overlay = null
+      return this.startTalk(it.voice, 'tap')
     }
     if (!it.act) return
     if (it.act.do === 'refresh') { // (nothing to send: read the screen again)
@@ -585,6 +646,7 @@ export class App {
 
   private osMenu(item: number): void {
     if (this.overlay?.kind === 'hold') this.overlay.timers.forEach(clearTimeout)
+    this.dropTalk()
     this.overlay = null
     if (item === MENU_HOME || item === MENU_WAITING) {
       this.stack = [this.stack[0]]
@@ -717,6 +779,7 @@ export class App {
 
   private startHold(f: Frame): void {
     const s = f.screen
+    if (s?.talk && !s.hold) return this.startTalk(s.talk, 'hold')
     if (!s?.hold) return this.toast('Tap for the actions.')
     if (s.read_to_end && !this.isRead(f)) return this.toast('Read it all first: swipe down to the end.')
     const o: Overlay = { kind: 'hold', act: { ...s.hold.act, held: true }, armed: false, timers: [] }
@@ -744,4 +807,203 @@ export class App {
     }
     this.toast(g.kind === 'release' ? 'Let go early: not approved. Hold a full second.' : 'Not approved.')
   }
+
+  // ------------------------------------------------------------ voice answers: talk, let go, read it, Send
+
+  /** Sound from the glasses' microphone (main.ts). Kept only while you talk: sound at any other time means it was left
+   *  on, and it is turned off. */
+  audio(pcm: Uint8Array): void {
+    const o = this.overlay
+    const now = Date.now()
+    if (o?.kind !== 'talk') {
+      if (now - this.strayAt > 2000) {
+        this.strayAt = now
+        this.log('sound with nobody talking: the microphone turned off')
+        void this.glasses.mic(false)
+      }
+      return
+    }
+    if (!o.chunks.length) o.first = now
+    o.chunks.push(pcm)
+    o.bytes += pcm.length
+    o.last = now
+    o.lastLen = pcm.length
+    o.level = Math.max(o.level - 6, peakDb(pcm))
+    if (o.phase === 'opening') {
+      o.phase = 'listening'
+      this.render(false)
+    }
+  }
+
+  private startTalk(t: Talk, by: 'hold' | 'tap'): void {
+    if (this.busy) return
+    const o: TalkOverlay = {
+      kind: 'talk', talk: t, by, phase: 'opening', silent: false, chunks: [], bytes: 0, started: Date.now(), first: 0,
+      last: 0, lastLen: 0, level: -100, timers: [], ticker: null,
+    }
+    this.overlay = o
+    this.unsent = null
+    o.timers.push(setTimeout(() => {
+      if (this.overlay !== o) return
+      this.say(`${TALK_MAX_MS / 1000} s: the most for one answer.`)
+      this.stopTalk(o)
+    }, TALK_MAX_MS))
+    o.timers.push(setTimeout(() => {
+      if (this.overlay !== o || o.bytes) return
+      o.silent = true
+      this.render(false)
+    }, MIC_WAIT_MS))
+    o.timers.push(setTimeout(() => {
+      if (this.overlay === o && !o.bytes) this.endTalk(o, "The glasses' microphone sent no sound: nothing sent.")
+    }, MIC_WAIT_MS * 2))
+    o.ticker = setInterval(() => {
+      if (this.overlay === o) this.drawHead()
+    }, 500)
+    this.render(false)
+    void this.glasses.mic(true).then((ok) => {
+      if (this.overlay !== o) { // (stopped meanwhile: off again)
+        if (ok) void this.glasses.mic(false)
+        return
+      }
+      if (!ok) this.endTalk(o, "The glasses' microphone didn't turn on (does NUauto have the microphone permission in "
+        + 'the Even app?).', false)
+    })
+  }
+
+  private talkGesture(o: TalkOverlay, g: Gesture): void {
+    if (g.kind === 'double') return this.endTalk(o, 'Cancelled: nothing sent.')
+    if (o.phase === 'ending') return
+    if (g.kind === 'release' && o.by === 'hold') return this.stopTalk(o)
+    if (g.kind === 'tap' && Date.now() - o.started >= TALK_GUARD_MS) return this.stopTalk(o)
+    // (a swipe, or the same hold reported again: you are still talking)
+  }
+
+  private clearTalk(o: TalkOverlay): void {
+    o.timers.forEach(clearTimeout)
+    o.timers = []
+    if (o.ticker) clearInterval(o.ticker)
+    o.ticker = null
+  }
+
+  /** You are done: the last words come in for TALK_TAIL_MS, then the microphone turns off and the clip goes. */
+  private stopTalk(o: TalkOverlay): void {
+    if (o.phase === 'ending') return
+    o.phase = 'ending'
+    this.clearTalk(o)
+    this.render(false)
+    setTimeout(() => {
+      if (this.overlay !== o) return
+      void this.glasses.mic(false)
+      this.overlay = null
+      if (o.bytes / 2 / RATE * 1000 < TALK_MIN_MS) {
+        this.say(o.bytes ? 'Too short: hold the ring, then talk.' : 'Nothing heard: hold the ring, then talk.')
+        this.render(false)
+        return
+      }
+      const span = o.last - o.first
+      const rate = span >= RATE_SPAN_MS && o.chunks.length >= 3 ? (o.bytes - o.lastLen) / 2 / (span / 1000) : null
+      void this.sendClip(o.talk, joinPcm(o.chunks, o.bytes), rate)
+    }, TALK_TAIL_MS)
+  }
+
+  /** Talking ends with nothing sent (a cancel, a problem): why, on the top line. */
+  private endTalk(o: TalkOverlay, why: string, micOff = true): void {
+    if (this.overlay !== o) return
+    this.clearTalk(o)
+    this.overlay = null
+    if (micOff) void this.glasses.mic(false)
+    this.say(why)
+    this.render(false)
+  }
+
+  /** Talking ends without a word (the app stops, another screen is forced). */
+  private dropTalk(): void {
+    const o = this.overlay
+    if (o?.kind !== 'talk') return
+    this.clearTalk(o)
+    this.overlay = null
+    void this.glasses.mic(false)
+  }
+
+  /** The clip to the homelab: it writes it down and answers with the screen that shows it (a new one replaces the
+   *  one you were adding to). Out of reach: kept, to send again. */
+  private async sendClip(t: Talk, pcm: Uint8Array, rate: number | null): Promise<void> {
+    if (this.busy) return
+    this.busy = true
+    this.busyText = 'Writing it down...'
+    const wait: Overlay = { kind: 'notice', title: 'NUauto', text: `Got it (${Math.round(pcm.length / 2 / RATE)} s).\n` +
+      'Writing down what you said...' }
+    this.overlay = wait
+    this.render(false)
+    let r: ActResult
+    try {
+      r = await this.api.voice(t, pcm, rate)
+    } catch (e) {
+      this.busy = false
+      this.busyText = ''
+      if (this.overlay === wait) this.overlay = null
+      const err = e instanceof ApiError ? e : new ApiError('server', String((e as Error)?.message || e))
+      this.log(`voice: ${err.kind}: ${err.message}`)
+      if (err.kind === 'unpaired') return this.setProblem({ kind: 'unpaired', text: UNPAIRED_TEXT })
+      if (err.kind === 'offline' || err.kind === 'timeout') {
+        this.unsent = { talk: t, pcm, rate }
+        this.overlay = {
+          kind: 'actions', title: err.kind === 'offline' ? 'Not sent: no homelab' : 'No answer in time',
+          items: [{ label: 'Send the recording again', local: 'resend' }, { label: 'Throw it away', local: 'cancel' }],
+        }
+        this.render(true)
+        return
+      }
+      this.say(err.kind === 'refused' ? err.message : `The homelab failed: ${err.message}`)
+      this.render(false)
+      return
+    }
+    this.busy = false
+    this.busyText = ''
+    if (this.overlay === wait) this.overlay = null
+    if (!r.go) {
+      this.say(r.toast || 'Nothing came back: talk again.')
+      this.render(false)
+      return
+    }
+    if (this.top.id.startsWith('reply/') && this.stack.length > 1) this.stack.pop()
+    this.open(r.go)
+  }
+}
+
+function talkText(o: TalkOverlay): string {
+  if (o.phase === 'ending') return 'Got it.'
+  if (o.phase === 'opening') {
+    return o.silent ? "No sound from the glasses' microphone yet...\n\nDouble tap: cancel." : "Turning the glasses' microphone on..."
+  }
+  const done = o.by === 'hold' ? 'Let go of the ring when you are done.' : 'Tap when you are done.'
+  return `Listening: talk now.\n${done}\n\nDouble tap: cancel (nothing is sent).`
+}
+
+function talkHead(o: TalkOverlay): string {
+  if (o.phase === 'ending') return 'Got it'
+  if (o.phase === 'opening') return 'Microphone...'
+  const s = Math.max(0, Math.floor((Date.now() - o.first) / 1000))
+  const bars = Math.min(8, Math.max(0, Math.round((o.level + 50) / 6)))
+  return `Listening ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} ${'|'.repeat(bars)}`
+}
+
+/** A frame's loudest sample, in dB below full scale. */
+export function peakDb(pcm: Uint8Array): number {
+  const v = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+  let m = 0
+  for (let i = 0; i + 1 < pcm.byteLength; i += 2) m = Math.max(m, Math.abs(v.getInt16(i, true)))
+  return m ? 20 * Math.log10(m / 32768) : -100
+}
+
+/** The frames as one clip (whole 16-bit samples). */
+export function joinPcm(chunks: Uint8Array[], n: number): Uint8Array {
+  const out = new Uint8Array(n - (n % 2))
+  let at = 0
+  for (const c of chunks) {
+    const take = Math.min(c.length, out.length - at)
+    out.set(c.subarray(0, take), at)
+    at += take
+  }
+  return out
 }

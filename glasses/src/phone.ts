@@ -99,10 +99,12 @@ export class Phone {
     }
     ;($('b-tap') as HTMLButtonElement).disabled = b.kind === 'list' || v.busy
     const hold = $<HTMLButtonElement>('b-hold')
-    hold.hidden = !v.hold && !v.holding
+    hold.hidden = !v.hold && !v.holding && !v.talk && !v.talking
     hold.disabled = v.needsRead || v.busy
-    hold.textContent = v.holding ? (v.page.head.startsWith('Let go') ? 'Let go now to approve' : 'Keep holding...')
-      : v.needsRead ? 'Read it to the end first (Down)' : `Hold 1 s, then let go: ${v.hold ?? ''}`
+    hold.textContent = v.talking ? 'Talking: let go when done'
+      : v.holding ? (v.page.head.startsWith('Let go') ? 'Let go now to approve' : 'Keep holding...')
+        : v.talk ? 'Hold and talk (let go when done)'
+          : v.needsRead ? 'Read it to the end first (Down)' : `Hold 1 s, then let go: ${v.hold ?? ''}`
     $('pair').hidden = v.problem?.kind !== 'unpaired' && $('pair').dataset.open !== '1'
     const where = this.app?.api.base || 'no homelab address yet'
     const g = this.glasses

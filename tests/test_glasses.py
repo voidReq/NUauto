@@ -4,14 +4,16 @@ Starts the demo homelab page (`nuauto gui --demo --remote --no-open`: the same s
 made-up assistant sessions) and checks: the glasses' own key (a Bearer header, kind "glasses") is the only way in, and
 works nowhere else; CORS on these routes only; the one-time codes and their try limit; every screen within the glasses'
 limits (20 items of 60 characters, cards to 990 characters and texts to 4000, plain ASCII); approve and undo from a review card; the assistant
-sessions (approving a Submit takes the plugin's hold and the approval's id); a demo Apply run's question answered from
-the glasses, then Stop. No network: everything runs on demo.py's fakes. (The plugin itself: glasses/tests, and
+sessions (approving a Submit takes the plugin's hold and the approval's id); voice answers (a clip in, the reply screen
+out, Send only by its id; the demo's fake Whisper); a demo Apply run's question answered from the glasses, then Stop. No network: everything runs on demo.py's fakes. (The plugin itself: glasses/tests, and
 test_glasses_ui.py.)
 """
 import http.client
 import json
+import math
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -53,8 +55,8 @@ def bearer(key):
     return {"Authorization": f"Bearer {key}", "Origin": APP_ORIGIN}
 
 
-def screen(sid, key=None, expect=200, after=None):
-    q = urllib.parse.urlencode({"id": sid, **({"after": after} if after else {})})
+def screen(sid, key=None, expect=200, after=None, v=None):
+    q = urllib.parse.urlencode({"id": sid, **({"after": after} if after else {}), **({"v": v} if v else {})})
     status, headers, data = request("GET", f"/api/glasses/screen?{q}", headers=bearer(key or KEY))
     assert status == expect, (sid, status, data[:300])
     out = json.loads(data)
@@ -83,7 +85,8 @@ def fits(s):
         labels = [i["label"] for i in items]
         assert len(labels) <= glasses.LIST_MAX and len(set(labels)) == len(labels), labels   # (a choice comes back by label)
         assert all(0 < len(x) <= glasses.ITEM_MAX and plain(x) for x in labels), labels
-        assert all(sum(k in i for k in ("go", "act", "local")) == 1 for i in items), items
+        assert all(sum(k in i for k in ("go", "act", "local", "voice")) == 1 for i in items), items
+    assert not (s.get("talk") and s.get("hold")), s                             # (a hold either talks or approves)
     assert len(s.get("text") or "") <= glasses.TEXT_LONG and plain(s.get("text") or ""), s.get("text")
     for c in s.get("cards") or []:
         assert len(c["text"]) <= glasses.TEXT_MAX and plain(c["text"]) and len(c["title"]) <= glasses.TITLE_MAX, c
@@ -241,6 +244,62 @@ try:
     d = screen(drop)
     assert [i["label"] for i in d["items"]] == ["It has closed", "A duplicate", "Bad location", "Another reason", "Back"]
     assert screen("session/1/" + "0" * 16)["title"] == "Ended"                  # an old key: that session has ended
+
+    # ---- voice answers (voice.py; the demo writes nothing down, it says what it heard): an app from protocol 2 gets
+    # "talk" on a session that waits for your answer; a clip comes back as a reply screen; only its Send (the clip's id,
+    # never text from the glasses) types it in, as the page's Reply
+    beacon = next(i["go"] for i in screen("waiting")["items"] if i["label"] == "Beacon Systems: answer it")
+    o1 = screen(beacon)
+    assert "talk" not in o1 and not any(a.get("voice") for a in o1["actions"])     # (an older app: no voice)
+    assert "It needs a typed answer" in o1["text"]
+    slot, skey = beacon.split("/")[1:]
+    o2 = screen(beacon, v=2)
+    assert o2["talk"] == {"slot": int(slot), "key": skey}, o2
+    assert o2["actions"][0] == {"label": "Answer by voice", "voice": o2["talk"]} and "hold the ring and talk" in o2["text"]
+    assert "talk" not in screen(sid, v=2)                                       # (a Submit waits there: not now)
+    pcm_headers = {**bearer(KEY), "Content-Type": "application/octet-stream", "X-NUauto": "1"}
+
+    def clip(pcm, q=None, headers=None, expect=200, to=(slot, skey)):
+        path = "/api/glasses/voice?" + urllib.parse.urlencode({"slot": to[0], "key": to[1], **(q or {})})
+        status, _, data = request("POST", path, raw=pcm, headers={**pcm_headers, **(headers or {})})
+        assert status == expect, (status, data[:300])
+        return json.loads(data)
+    tone = struct.pack("<32000h", *[int(12000 * math.sin(i / 8)) for i in range(32000)])   # 2 s, loud
+    assert request("POST", f"/api/glasses/voice?slot={slot}&key={skey}", raw=tone,
+                   headers={"Content-Type": "application/octet-stream", "X-NUauto": "1"})[0] == 403  # no key
+    clip(tone, headers={"Content-Type": "application/json"}, expect=403)
+    clip(tone, headers={"X-NUauto": "0"}, expect=403)
+    status, _, data = request("POST", f"/api/glasses/voice?slot={slot}&key={skey}", raw=b"xx",
+                              headers={**pcm_headers, "Content-Length": str(glasses.VOICE_MAX_BODY + 1)})
+    assert status == 413, (status, data)
+    assert "Too short" in clip(tone[:6000], expect=409)["error"]
+    assert "Heard nothing" in clip(b"\0\0" * 16000, expect=409)["error"]
+    assert "ended" in clip(tone, to=(slot, "0" * 16), expect=409)["error"]
+    r = clip(tone)
+    assert re.fullmatch(rf"reply/{slot}/{skey}/[0-9a-f]{{12}}", r["go"]), r
+    cid = r["go"].rsplit("/", 1)[1]
+    rep = screen(r["go"], v=2)
+    assert rep["text"].startswith("YOU SAID:\n(The demo writes nothing down.) You talked for 2.0 s"), rep["text"]
+    assert [a["label"] for a in rep["actions"]] == ["Send it", "Say it again", "Add more", "Cancel: send nothing"]
+    assert rep["talk"] == {"slot": int(slot), "key": skey, "clip": cid} and rep["actions"][2]["voice"] == rep["talk"]
+    assert clip(tone, q={"rate": "16100"})["go"] != r["go"]                     # (timed near 16 kHz: taken as it)
+    more = clip(tone, q={"clip": cid})                                          # Add more: both, one after the other
+    assert screen(more["go"], v=2)["text"].count("You talked for 2.0 s") == 2
+    assert "gone" in clip(tone, q={"clip": "f" * 12}, expect=409)["error"]
+    assert screen(f"reply/{slot}/{skey}/{'f' * 12}", v=2)["title"].endswith("answer gone")
+    send = rep["actions"][0]["act"]
+    assert send == {"do": "session", "op": "reply", "slot": int(slot), "key": skey, "clip": cid}, send
+    sent = act(send)                    # (the demo has no terminal to type into: the page's own Reply says so too)
+    assert sent == {"toast": "The demo has no assistant to type into: on your homelab, Send types it in.",
+                    "back": False}, sent
+    assert "gone" in act({**send, "clip": "f" * 12}, expect=409)["error"]
+    # a session waiting for its Submit answer: what you said shows, Send waits for that answer
+    aslot, akey = sid.split("/")[1:]
+    ra = clip(tone, to=(aslot, akey))
+    assert "It waits for your Submit answer now" in screen(ra["go"], v=2)["text"]
+    send_a = screen(ra["go"], v=2)["actions"][0]["act"]
+    assert "approve or decline it first" in act(send_a, expect=409)["error"]
+    assert "gone" in act({**send_a, "slot": int(slot), "key": skey}, expect=409)["error"]  # (a clip is its session's only)
 
     # ---- an Apply run here (started from the phone: never from the glasses), its question answered from them, Stop
     status, _, data = request("POST", "/api/action", {"kind": "apply"}, headers={"Cookie": f"nuauto_review={cookie}",

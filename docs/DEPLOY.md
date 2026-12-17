@@ -277,3 +277,7 @@ By hand:
           ssh homelab 'systemctl --user daemon-reload && systemctl --user enable --now nuauto-daily.timer nuauto-weekly.timer nuauto-intern.timer nuauto-web.service'
           (plus nuauto-deploy.timer with deploy_from_git, nuauto-assist.timer with remote_assist)
 7. Laptop: `nuauto doctor`, then `nuauto update` to see one full run.
+8. For the glasses' voice answers (docs/GLASSES.md, VOICE), laptop: `nuauto glasses voice setup` (over ssh it installs
+   faster-whisper, pinned (pyproject's "voice" extra), from releases at least a week old, fetches its model (~480 MB, into
+   the homelab's ~/.cache/huggingface) and tries it once). deploy.py's reinstall (plain `-e`, no extras) keeps it: uv pip
+   install never removes a package. Nothing to restart: nuauto-web starts the Whisper worker when a clip comes.

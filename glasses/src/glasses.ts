@@ -1,8 +1,9 @@
-// The glasses as the app sees them: show a page, change its top line, open the OS's exit dialog, and hear gestures and
-// the glasses' state. EvenGlasses is the real thing (the Even app's bridge); FakeGlasses (fake.ts) draws in the page,
+// The glasses as the app sees them: show a page, change its top line, open the OS's exit dialog, turn the microphone on
+// and off, and hear gestures, sound and the glasses' state. EvenGlasses is the real thing (the Even app's bridge); FakeGlasses (fake.ts) draws in the page,
 // for tests and the browser preview.
 import {
-  DeviceConnectType, StartUpPageCreateResult, TextContainerUpgrade, type DeviceStatus, type EvenAppBridge, type EvenHubEvent,
+  AudioInputSource, DeviceConnectType, StartUpPageCreateResult, TextContainerUpgrade, type DeviceStatus, type EvenAppBridge,
+  type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk'
 import { toGesture, type Gesture } from './input'
 import { clip, HEAD, HEAD_MAX, rebuildPage, sameLayout, startPage, TEXT, TEXT_BUILD_MAX, TEXT_UPDATE_MAX, type Page } from './layout'
@@ -23,6 +24,28 @@ export interface Glasses {
   exit(): Promise<void>
   onGesture(cb: (g: Gesture, raw: unknown) => void): void
   onStatus(cb: (s: Status) => void): void
+  /** The glasses' microphone on or off: true if it did. While on, its sound (16 kHz, 16-bit mono PCM) comes to
+   *  onAudio a frame at a time. */
+  mic(open: boolean): Promise<boolean>
+  onAudio(cb: (pcm: Uint8Array) => void): void
+}
+
+/** A frame's bytes, however the bridge carried them (the SDK: a Uint8Array; its JSON: a list of numbers or base64). */
+export function pcmBytes(x: unknown): Uint8Array | null {
+  if (x instanceof Uint8Array) return x
+  if (x instanceof ArrayBuffer) return new Uint8Array(x)
+  if (Array.isArray(x)) return Uint8Array.from(x as number[])
+  if (typeof x === 'string' && x) {
+    try {
+      const b = atob(x)
+      const u = new Uint8Array(b.length)
+      for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i)
+      return u
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 /** Calls to the bridge, one after another (a page build and a text update must not cross). */
@@ -39,9 +62,28 @@ export class EvenGlasses implements Glasses {
   page: Page | null = null
   private started = false
   private queue = new Queue()
+  private gestureCbs: ((g: Gesture, raw: unknown) => void)[] = []
+  private audioCbs: ((pcm: Uint8Array) => void)[] = []
+  private listening = false
   log: (msg: string) => void = () => {}
 
   constructor(private bridge: EvenAppBridge) {}
+
+  /** One listener on the bridge for gestures and sound (an audio frame is never a gesture: input.toGesture). */
+  private listen(): void {
+    if (this.listening) return
+    this.listening = true
+    this.bridge.onEvenHubEvent((e: EvenHubEvent) => {
+      const audio = (e as { audioEvent?: { audioPcm?: unknown } }).audioEvent
+      if (audio) {
+        const pcm = pcmBytes(audio.audioPcm)
+        if (pcm?.length) this.audioCbs.forEach((cb) => cb(pcm))
+        return
+      }
+      const g = toGesture(e)
+      if (g) this.gestureCbs.forEach((cb) => cb(g, e.jsonData ?? e))
+    })
+  }
 
   show(page: Page, fresh: boolean): Promise<void> {
     return this.queue.run(() => this.draw(page, fresh))
@@ -70,10 +112,25 @@ export class EvenGlasses implements Glasses {
   }
 
   onGesture(cb: (g: Gesture, raw: unknown) => void): void {
-    this.bridge.onEvenHubEvent((e: EvenHubEvent) => {
-      const g = toGesture(e)
-      if (g) cb(g, e.jsonData ?? e)
-    })
+    this.gestureCbs.push(cb)
+    this.listen()
+  }
+
+  onAudio(cb: (pcm: Uint8Array) => void): void {
+    this.audioCbs.push(cb)
+    this.listen()
+  }
+
+  async mic(open: boolean): Promise<boolean> {
+    // (not in the drawing queue: turning it off must never wait behind a page)
+    try {
+      const ok = await this.bridge.audioControl(open, AudioInputSource.Glasses)
+      if (!ok) this.log(`microphone ${open ? 'on' : 'off'} refused`)
+      return ok
+    } catch (e) {
+      this.log(`microphone ${open ? 'on' : 'off'}: ${e}`)
+      return false
+    }
   }
 
   onStatus(cb: (s: Status) => void): void {

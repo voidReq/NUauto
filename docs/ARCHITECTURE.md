@@ -2,7 +2,7 @@ ARCHITECTURE: a map of the code (src/nuauto/)
 (Keep this current when you add, rename or re-wire a module. Setup and machines: docs/DEPLOY.md.
 Pool rules and ranking: docs/PIPELINE.md. Safety rules: docs/SAFETY.md.)
 
-MODULES (src/nuauto/: 39 .py files, gui_static/ for the window's page; glasses/ is the glasses app, docs/GLASSES.md)
+MODULES (src/nuauto/: 40 .py files, gui_static/ for the window's page; glasses/ is the glasses app, docs/GLASSES.md)
 Command line and plumbing
   cli.py          the `nuauto` command. TOOLS (jobs, answers, sheet, setup-sheet, inspect, daily, web, health, demo,
                   onboard, selftest, insights, intern, accounts, review, link, workday) run a module's own __main__ via run_tool();
@@ -93,8 +93,10 @@ Homelab
   screen.py       a virtual screen per assistant slot (Xvfb, x11vnc, websockify + noVNC), a view of it, screenshot().
   link.py         the laptop app's link to the homelab's page, as a paired device: pair(), call(), forget().
   glasses.py      the glasses app's side on the homelab's page: screen() builds every screen (home, review, job, waiting,
-                  session, submit, drop, run), act() / session_act() through the page's own functions, pair(); the CLI
-                  (`nuauto glasses pair | build | dev | sim`).
+                  session, submit, drop, reply, run), act() / session_act() through the page's own functions, pair(),
+                  voice_clip() (keeps what Whisper heard, by id); the CLI (`nuauto glasses pair | build | dev | sim | voice`).
+  voice.py        voice answers from the glasses: Worker (a `nuauto glasses voice worker` process running faster-whisper,
+                  warmed, idle-stopped, restarted when stuck), transcribe(), rate_of(), setup() / fetch() (install, model).
 Window and setup
   gui.py          `nuauto gui`: Handler (the local server and its checks), App (tasks, health monitor, cached rows), Task
                   (one child process + its JSON-lines questions), act() (the buttons), the screens' data, open_terminal(),
@@ -118,7 +120,8 @@ WHO CALLS WHAT (module-level imports; "lazy" = inside functions; imports are abs
   accounts    -> config; lazy: answers, sync.        mail -> accounts, config.
   remote      -> config; lazy: assist, apply, sheet, jobs, review, daily, sync.
   review      -> config; lazy: assist, accounts, remote, screen, sheet, daily, gui, sync.
-  link        -> config; lazy: review, assist, gui.        glasses -> config; lazy: gui, review, sync.
+  link        -> config; lazy: review, assist, gui.        glasses -> config, voice; lazy: gui, review, sync.
+  voice       -> config; lazy: faster_whisper, numpy, scipy (the worker and setup only).
   jobs        -> config, fields, sheet; lazy: browser.        manage -> config, jobs, sheet; lazy: assist (check_link).
   intern      -> config, jobs; lazy: postings, manage, sheet, daily, insights, sync.
   daily       -> config, jobs; lazy: sheet, setup_sheet, health, intern, web.
@@ -267,11 +270,14 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_link      the laptop's link to the homelab's page (pairing, /api/homelab/ routes, an Apply run there)
   test_glasses   the glasses routes on the demo homelab: auth (Bearer only, kinds, Host, CORS, limits), every screen within
                  the glasses' limits, Review approve / undo, sessions (the hold, stale ids, End, drop), an Apply run's
-                 question, Stop / Force stop, the try limit
+                 question, Stop / Force stop, the try limit; voice: who is offered it, the clip route's checks, the
+                 answer screen, Send only on its own session
+  test_voice     voice.py: the pinned package, clip checks, rate_of, the worker process (kept, restarted when it errs,
+                 crashes or hangs, idle stop, no words in its log; faster-whisper itself is not needed)
   test_glasses_js    the glasses app's typecheck and vitest (glasses/tests: gestures, layout and pages, the app's state
                  machine); skipped without glasses/node_modules (CI installs them)
   test_glasses_ui    the built glasses app in headless Firefox (fake glasses) against the demo homelab: pair, approve and
-                 undo a card, a Submit read and held, the phone's buttons
+                 undo a card, a Submit read and held, the phone's buttons, a voice answer held and sent (the demo's)
   test_homelab_app   the page as the homelab serves it (demo --remote)       test_homelab_settings   its Settings keys
   test_gui       the GUI server's security and flows (demo); tests/screens.py (not a test) opens every screen for test_gui,
                  test_homelab_app and test_link
