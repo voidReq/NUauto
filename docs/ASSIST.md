@@ -211,7 +211,7 @@ THE END, AND THE HOMELAB'S APPROVALS
   itself (or /exit typed in tmux) still gets "did it go through?" on its page (waits 24 h, then leaves the row as it
   was); the queue never restarts a row whose approved Submit has no outcome.
 - A site that refuses the homelab's browser (a fake sign-in page): "End: do it on the laptop" marks the row's Notes
-  (assist.LAPTOP_MARK, sheet.mark_on_laptop); the homelab skips it and the GUI shows "do it on the laptop" (2026-10-11;
+  (assist.LAPTOP_MARK, sheet.mark_on_laptop); the homelab skips it and the GUI lists it under Do on the laptop (2026-10-11;
   no disguising the browser).
 - SmartRecruiters (2026-12-16, my request: "they all have captchas"): the homelab leaves its jobs to the laptop by
   itself (assist.LAPTOP_SITES, laptop_site: the host or a subdomain of smartrecruiters.com). A row whose start link is
