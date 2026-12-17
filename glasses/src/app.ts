@@ -12,7 +12,7 @@ import type { Glasses, Status } from './glasses'
 import type { Gesture } from './input'
 import { clip, HEAD_MAX, listItems, MENU_HOME, MENU_REFRESH, MENU_WAITING, pages, type Page } from './layout'
 import { PROTOCOL, type Act, type ActResult, type Attention, type Card, type Item, type Screen } from './protocol'
-import { KEY, type Store } from './store'
+import { keyName, type Store } from './store'
 
 export const HOLD_MS = 1000 // press this long, then let go, to approve a Submit
 export const HOLD_GIVE_UP_MS = 15_000 // no "let go" by then: nothing approved
@@ -96,7 +96,7 @@ export class App {
   // ------------------------------------------------------------ starting, pairing
 
   async start(): Promise<void> {
-    this.api.key = (await this.store.get(KEY)) || null
+    this.api.key = (await this.store.get(keyName(this.api.base))) || null
     this.stack = [newFrame('home')]
     this.overlay = null
     if (!this.api.key) return this.setProblem({ kind: 'unpaired', text: UNPAIRED_TEXT })
@@ -107,7 +107,7 @@ export class App {
   /** Pair with a code from `nuauto glasses pair` (the phone's page). Throws ApiError with the homelab's words. */
   async pair(code: string, name: string): Promise<string> {
     const r = await this.api.pair(code, name)
-    await this.store.set(KEY, r.key)
+    await this.store.set(keyName(this.api.base), r.key)
     this.api.key = r.key
     this.problem = null
     await this.start()
@@ -115,7 +115,7 @@ export class App {
   }
 
   async forget(): Promise<void> {
-    await this.store.set(KEY, '')
+    await this.store.set(keyName(this.api.base), '')
     this.api.key = null
     this.stack = [newFrame('home')]
     this.overlay = null

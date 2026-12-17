@@ -5,8 +5,13 @@ export interface Store {
   set(key: string, value: string): Promise<void>
 }
 
-export const KEY = 'nuauto.key'
+export const KEY = 'nuauto.key' // + '@' + the homelab's address: a key per page it was paired with (keyName)
 export const BASE = 'nuauto.base'
+
+/** Where the key for this homelab address is kept (so the demo page's pairing and the homelab's never mix). */
+export function keyName(base: string): string {
+  return `${KEY}@${base}`
+}
 
 export class BrowserStore implements Store {
   constructor(private prefix = '') {}

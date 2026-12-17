@@ -122,7 +122,7 @@ async function boot(paired = true) {
   lab = new Homelab()
   glasses = new FakeGlasses(null)
   store = new MemStore()
-  if (paired) await store.set('nuauto.key', 'k1')
+  if (paired) await store.set('nuauto.key@http://lab:8766', 'k1')
   app = new App(glasses, new Api('http://lab:8766', null, lab.fetch), store)
   const filter = new GestureFilter((g) => app.gesture(g))
   glasses.onGesture((g) => filter.push(g, glasses.page?.body.kind === 'list'))
@@ -151,9 +151,19 @@ describe('pairing', () => {
     await expect(app.pair('zzzz-zzzz', 'G2')).rejects.toThrow('That code is wrong.')
     await app.pair('abcd-efgh', 'G2')
     await settle()
-    expect(store.data.get('nuauto.key')).toBe('k1')
+    expect(store.data.get('nuauto.key@http://lab:8766')).toBe('k1')
     expect(state().kind).toBe('list')
     expect(state().items[0]).toBe('Waiting on you (1)')
+  })
+
+  it('a key belongs to the address it was paired with (the demo page and the homelab never mix)', async () => {
+    await boot()
+    app.stop()
+    const other = new App(new FakeGlasses(null), new Api('http://demo:8767', null, lab.fetch), store)
+    await other.start()
+    expect(other.problem?.kind).toBe('unpaired')
+    expect(other.api.key).toBe(null)
+    other.stop()
   })
 
   it('a key the homelab no longer knows: back to "not paired", and no more reads', async () => {

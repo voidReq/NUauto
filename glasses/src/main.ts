@@ -78,8 +78,10 @@ async function main(): Promise<void> {
     glasses = g
     store = new BridgeStore(bridge)
   }
-  const base = normBase(params.get('base') || '') || normBase((await store.get(BASE)) || '') ||
-    normBase(import.meta.env.VITE_NUAUTO_BASE || '') || ''
+  // the homelab's address: the one in the address (dev, demo, simulator), else the build's (`nuauto glasses build`),
+  // else the last one typed on the phone (a build without one: the browser preview)
+  const base = normBase(params.get('base') || '') || normBase(import.meta.env.VITE_NUAUTO_BASE || '') ||
+    normBase((await store.get(BASE)) || '') || ''
   const app = new App(glasses, new Api(base, null), store)
   app.onChange = (v) => phone.view(v)
   app.log = report
