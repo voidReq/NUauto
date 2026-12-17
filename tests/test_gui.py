@@ -177,9 +177,10 @@ try:
     assert rows[r["row"] - 1][3] == "Approved"
     assert json.load(open(os.path.join(STATE, "data", "ratings.json")))[first]["label"] == 1
     # quick: the list made before the decision comes at once (stale: a new one is on its way), without the job just
-    # decided here; the next ask without quick waits for the new list
+    # decided here; the next ask without quick waits for the new list. (A warm-up started by the decision may have made
+    # the new list already: then quick is that one, not stale. CI hit that race on a busy runner, 2026-12-17.)
     quick = get("/api/review?mode=approve&quick=1")
-    assert quick["stale"] and first not in [j["id"] for j in quick["jobs"]], quick
+    assert first not in [j["id"] for j in quick["jobs"]], quick
     # Review's list is kept between loads and made again when what it comes from changes (here: the sheet, a rating)
     fresh = get("/api/review?mode=approve")
     assert not fresh["stale"] and first not in [j["id"] for j in fresh["jobs"]]

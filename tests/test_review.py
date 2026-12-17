@@ -76,7 +76,7 @@ assert dev["id"] != review.device(key2)["id"] and key not in dev["id"] and key2 
 listing = review.devices()
 assert [d_["name"] for d_ in listing] == ["My phone", "x" * 40] or [d_["name"] for d_ in listing] == ["x" * 40, "My phone"]
 assert {d_["id"] for d_ in listing} == {dev["id"], review.device(key2)["id"]} and all(d_["paired"] for d_ in listing)
-assert all(set(d_) == {"id", "name", "paired"} for d_ in listing)
+assert all(set(d_) == {"id", "name", "paired", "kind"} and d_["kind"] == "browser" for d_ in listing)
 assert key not in json.dumps(listing) and key2 not in json.dumps(listing) and review._hash(key) not in json.dumps(listing)
 assert [d_["paired"] for d_ in listing] == sorted(d_["paired"] for d_ in listing)   # oldest first
 # unpair: by id, by name, "--all"; what is not there is zero

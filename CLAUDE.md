@@ -10,6 +10,8 @@ characters): before working on an area, read its doc; when you change that area,
 - docs/PIPELINE.md (how the job pool is built, my bounds, ranking, ratings, Summer internships)
 - docs/GUI.md (the window `nuauto gui`: screens, setup wizard, health checks, safety model, demo mode, API)
 - docs/REMOTE.md (NUauto on the homelab: its page, the assistant there, queue, claims, what both machines share)
+- docs/GLASSES.md (the app for my Even Realities G2 glasses + R1 ring: setup, install, gestures, screens, the font and
+  events the simulator showed)
 - docs/ASSIST.md (the company-site agent: every rule; read it before touching assist.py, accounts.py, mail.py or
   prompts/ASSIST_PROMPT.md)
 - docs/SAFETY.md (every guardrail, where the code enforces it, which test covers it)
@@ -197,8 +199,9 @@ GUI (`nuauto gui`; details: docs/GUI.md)
 - Agents test with `nuauto gui --demo` (everything fake: sheet, NUworks pages, Claude, temp folder) or `nuauto gui
   --view` (my real data, READ-ONLY, enforced by the server; --no-open --port 0, open the printed URL in Playwright). The
   real GUI: an agent may open its window for me (SAFETY RULES 7), never click Start or Apply in one. The homelab's page:
-  `nuauto gui --demo --remote` (= `nuauto review demo`); the linked laptop: `nuauto gui --demo --linked`. Never use the
-  real homelab page. Screens for review: `--screenshots DIR`.
+  `nuauto gui --demo --remote` (= `nuauto review demo`); the linked laptop: `nuauto gui --demo --linked`; the glasses app:
+  `nuauto glasses sim --demo` (docs/GLASSES.md, FOR AGENTS). Never use the real homelab page. Screens for review:
+  `--screenshots DIR`.
 - ONE APP, TWO PLACES (my request, 2026-10-15: "as 1:1 as possible; a change to one adds to the other"): the laptop's
   window and the homelab's page are the same gui.py + gui_static/; every change to them applies to both. Something that
   must differ goes behind state.where / gui.REMOTE (or "linked") and gets a check on each side: test_gui.py (laptop),
@@ -293,6 +296,7 @@ nuauto onboard homelab-setup                            # set a homelab up step 
 nuauto onboard homelab-check <ssh name> [<folder>]      # what that homelab has, read-only over ssh
 nuauto onboard homelab-deploy on|off [<fork address>]   # turn deploy_from_git on/off there
 nuauto link pair | status | forget                      # the laptop app's link to the homelab's page (docs/REMOTE.md)
+nuauto glasses pair [<name>] | build | dev | sim [--demo]   # the G2 glasses app: a pairing code, build + Even's upload commands, Scan QR, simulator (docs/GLASSES.md)
 nuauto assist queue | start <nuworks|other> <row> [--again]   # (homelab) the assistant's queue / start one row's session in tmux
 nuauto assist nuworks <row> | sessions | auto           # a by-hand NUworks row / (homelab) running sessions / the timer's auto-start
 nuauto assist other [<row>]                      # same agent for the sheet's Other jobs tab (no NUworks step after)

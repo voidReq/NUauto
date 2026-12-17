@@ -1,0 +1,876 @@
+"""NUauto on Even Realities G2 smart glasses and the R1 ring (docs/GLASSES.md).
+
+The glasses app (glasses/: an Even Hub plugin, run by the Even Realities phone app) is a thin renderer. Everything it
+shows is built here on the homelab from the functions NUauto's page uses (gui.py), and every action it sends goes
+through them too: the glasses follow NUauto's rules from one place, and most changes need no new upload of the plugin.
+gui.py serves it in REMOTE mode (nuauto-web on the homelab, and the demo homelab page):
+
+  GET  /api/glasses/screen?id=<screen>[&after=<job id>]   one screen (below; "ping": only the attention line)
+  POST /api/glasses/act {"do": ...}                        one action -> {"toast", "undo", "done", "go", "back"}
+  POST /api/glasses/pair {"code", "name"}                  a pairing code (make_code) -> {"key"}; the only route
+                                                           without a key
+
+The glasses are another site (the Even app's page), so no cookie: they send their key as "Authorization: Bearer <key>",
+a device of kind "glasses" (review.pair), good only on /api/glasses/* (a browser's cookie is not taken there). CORS is
+answered for these routes only (gui.Handler.do_OPTIONS).
+
+A screen: {"id", "title", "kind": "menu" | "deck" | "text", "items" (menu), "cards" (deck: {"id", "title", "text",
+"actions"}), "text" and "actions" (text), "hold" (text: an action taken by holding the ring for 1 s, never by a tap),
+"read_to_end" (the text must be scrolled to its end before the hold works), "poll" (seconds between reads while shown;
+0 = never), "attention" (what waits on you, for every screen's top line), "protocol", "version" (a hash: unchanged =
+nothing to redraw). An item or action: {"label", "go": <screen id>} | {"label", "act": {...}, "confirm": "<question>"}
+| {"label", "local": "next" | "back"}. All text is plain ASCII (the glasses' one font drops anything else without a
+word), clipped to what the glasses take (LIST_MAX items of ITEM_MAX characters) and TEXT_LONG characters of text,
+which the app shows a screen at a time (glasses/src/layout.ts pages).
+
+  nuauto glasses pair [<name>]     a pairing code for the glasses app (the laptop asks the homelab for it over ssh)
+  nuauto glasses build [--demo]    build and pack the glasses app (laptop): work/glasses/nuauto-<version>.ehpk
+  nuauto glasses dev [--demo]      serve it for the Even app's Scan QR, over Tailscale (laptop); prints the QR
+  nuauto glasses sim [--demo]      open it in Even's simulator (laptop)
+--demo: against the demo homelab page on this computer (made-up data, nothing real), started for you.
+"""
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from urllib.parse import urlencode
+
+from nuauto import config
+
+PROTOCOL = 1
+LIST_MAX = 20        # items in a glasses list (the firmware's limit)
+ITEM_MAX = 60        # characters per list item (the firmware takes 63 bytes)
+TEXT_MAX = 990       # a review card's text: about three screens (the whole posting is its Details)
+TEXT_LONG = 4000     # any other text: the app shows it a screen at a time (a text box takes 999 bytes)
+TITLE_MAX = 52       # the top line
+TOAST_MAX = 80
+SHORT_TEXT = 300     # a text this short fits on one screen: nothing to scroll before a hold
+DECK_BATCH = 25      # review cards per read (the plugin reads the next batch before the last ones)
+CODE_TRIES = 10      # wrong pairing codes within CODE_WINDOW before every open glasses code is cancelled
+CODE_WINDOW = 600
+DEMO_PORT = 8767     # `glasses dev --demo`: the demo homelab page on this computer's Tailscale address
+DEV_PORT = 5173      # `glasses dev`: the plugin's dev server (Vite), for the Even app's Scan QR
+SIM_PORT = 9898      # `glasses sim`: the simulator's automation API (screenshots, input, console)
+GLASSES_DIR = os.path.join(config.PROJECT_DIR, "glasses")  # the plugin's source (a source checkout only)
+REASONS = (("closed", "It has closed"), ("duplicate", "A duplicate"), ("location", "Bad location"),
+           ("other", "Another reason"))
+
+
+def _gui():
+    from nuauto import gui
+    return gui
+
+
+def _review():
+    from nuauto import review
+    return review
+
+
+# ---------------------------------------------------------------- text the glasses can draw
+
+_MAP = {"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'", "\u201c": '"', "\u201d": '"',
+        "\u201e": '"', "\u2033": '"', "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
+        "\u2015": "-", "\u2212": "-", "\u2022": "-", "\u25cf": "-", "\u25aa": "-", "\u00b7": "-", "\u2026": "...",
+        "\u00a0": " ", "\u2002": " ", "\u2003": " ", "\u2009": " ", "\u200a": " ", "\u202f": " ", "\u2192": "->",
+        "\u2190": "<-", "\u21d2": "=>", "\u00d7": "x", "\u2122": "(TM)", "\u00ae": "(R)", "\u00a9": "(C)",
+        "\u20ac": "EUR", "\u00a3": "GBP", "\u00a5": "JPY", "\u00b0": " deg", "\u2713": "v", "\u2714": "v",
+        "\u2717": "x", "\u2718": "x", "\u00bd": "1/2", "\u00bc": "1/4", "\u00be": "3/4", "\u2264": "<=",
+        "\u2265": ">=", "\u2260": "!=", "\u00df": "ss", "\u00e6": "ae", "\u00c6": "AE", "\u0153": "oe",
+        "\u0152": "OE", "\u00f8": "o", "\u00d8": "O", "\u0142": "l", "\u0141": "L", "\u0111": "d", "\u0110": "D"}
+
+
+def glyphs(s):
+    """Text the glasses can draw: plain ASCII (their one font silently drops anything else). Accents come off
+    (e => e), quotes and dashes become their ASCII look-alikes, other letters become "?", emoji go."""
+    out = []
+    for c in unicodedata.normalize("NFKD", "".join(_MAP.get(c, c) for c in str(s or ""))):
+        if c == "\n" or " " <= c <= "~":
+            out.append(c)
+        elif c in "\t\r\u2028\u2029":
+            out.append("\n" if c in "\u2028\u2029" else " ")
+        elif unicodedata.combining(c) or unicodedata.category(c).startswith(("C", "S", "Z")):
+            out.append(" " if unicodedata.category(c).startswith("Z") else "")
+        else:
+            out.append("?")
+    text = "\n".join(" ".join(line.split()) for line in "".join(out).split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def clip(s, n):
+    """s in at most n characters: cut at a word near the end, marked "..."."""
+    s = glyphs(s)
+    if len(s) <= n:
+        return s
+    cut = s[:n - 3]
+    space = max(cut.rfind(" "), cut.rfind("\n"))
+    if space > n - 24:
+        cut = cut[:space]
+    return cut.rstrip() + "..."
+
+
+def line(s, n=ITEM_MAX):
+    """One line of at most n characters."""
+    return clip(" ".join(glyphs(s).split()), n)
+
+
+def unique(items):
+    """List items with distinct labels (the glasses report a choice by its label): repeats get (2), (3)..."""
+    seen = {}
+    for it in items:
+        base = it["label"]
+        n = seen.get(base, 0) + 1
+        seen[base] = n
+        if n > 1:
+            it["label"] = line(f"{base[:ITEM_MAX - 5]} ({n})")
+    return items[:LIST_MAX]
+
+
+# ---------------------------------------------------------------- screens
+
+def screen(sid, q=None):
+    """One screen for the glasses (the module's doc)."""
+    gui, q = _gui(), q or {}
+    sid = str(sid or "home")
+    name, _, rest = sid.partition("/")
+    if sid == "home":
+        out = home()
+    elif sid == "today":
+        out = today()
+    elif name == "review" and rest in ("nuworks", "intern"):
+        out = deck(rest, str(q.get("after") or ""))
+    elif name == "job" and re.fullmatch(r"[A-Za-z0-9]{1,64}", rest):
+        out = job(rest)
+    elif sid == "waiting":
+        out = waiting()
+    elif name in ("session", "submit", "drop") and re.fullmatch(r"[1-9]/[0-9a-f]{16}", rest):
+        out = {"session": session, "submit": submit, "drop": drop}[name](*rest.split("/"))
+    elif sid == "run":
+        out = run()
+    elif sid == "ping":  # (only the attention line: what screens that don't poll themselves read now and then)
+        out = {"title": "NUauto", "kind": "text", "text": ""}
+    else:
+        raise gui.NotFound()
+    out = {"id": sid, "poll": 0, **out, "protocol": PROTOCOL}
+    out["title"] = line(out.get("title") or "NUauto", TITLE_MAX)
+    # (the attention line is apart: it changes the top line only, never the screen under your finger)
+    out["version"] = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
+    out["attention"] = attention()
+    return out
+
+
+def week_title(st):
+    w = st.get("week") or {}
+    return f"NUauto | {w.get('applied', 0)}/{w.get('max', 0)} wk | {w.get('total', 0)}/{w.get('max_total', 0)}"
+
+
+def home():
+    """Today, and the way into everything else."""
+    gui = _gui()
+    gui.APP.refresh_soon(30)  # (as the page's /api/state: keeps the sheet's rows fresh, one read in 30 s at most)
+    st = gui.state()
+    items = []
+    waits = gui.waiting_sessions() if gui.REMOTE else []
+    task = gui.APP.task
+    asks = bool(task and task.state == "running" and task.question)
+    n = len(waits) + asks
+    running = len(gui.assistants()["sessions"]) if gui.REMOTE else 0
+    if n:
+        items.append({"label": f"Waiting on you ({n})", "go": "waiting"})
+    elif running:
+        items.append({"label": f"Assistants: {running} working", "go": "waiting"})
+    coops = {"label": f"Review co-ops ({st['counts']['review']})", "go": "review/nuworks"}
+    ii = st.get("internships") or {}
+    interns = {"label": f"Review internships ({ii.get('review', 0)})", "go": "review/intern"} if ii.get("on") else None
+    pair = [interns, coops] if st.get("focus") == "intern" else [coops, interns]
+    items += [x for x in pair if x and (x is interns or st.get("coop_updates", True))]
+    if task:
+        items.append({"label": task_line(task), "go": "run"})
+    items += [{"label": "Today", "go": "today"}, {"label": "Refresh", "act": {"do": "refresh"}}]
+    return {"title": week_title(st), "kind": "menu", "items": unique([{**x, "label": line(x["label"])} for x in items]),
+            "poll": 20}
+
+
+def task_line(task):
+    """The home screen's line for the run going on (or just ended) here."""
+    what = "Apply run" if task.kind == "apply" else (task.label or task.kind)
+    if task.state == "running":
+        if task.question:
+            return f"{what}: asks you"
+        done = len(task.done_rows)
+        return f"{what}: running" + (f", {done} done" if done else "")
+    return f"{what}: {task.state}"
+
+
+def today():
+    """The Today card, as text."""
+    gui = _gui()
+    st = gui.state()
+    w, c, ii = st["week"], st["counts"], st.get("internships") or {}
+    lines = []
+    if st.get("coop_updates", True):
+        room = f"{w['room']} left" if w["room"] else "limit reached: approved jobs wait"
+        lines += [f"This week: {w['applied']} of {w['max']} sent ({room})" + (f", new week {w['next']}" if w.get("next")
+                                                                              else ""),
+                  f"Total: {w['total']} of {w['max_total']}",
+                  f"Approved, waiting to send: {c['approved']}",
+                  f"To review: {c['review']} co-ops"]
+    if c.get("site"):
+        lines.append(f"Company sites still owed: {c['site']}")
+    if c.get("company"):
+        lines.append(f"For the assistant (company sites): {c['company']}")
+    if ii.get("on"):
+        lines.append(f"Internships ({ii.get('term', '')}): {ii.get('review', 0)} to review, {ii.get('sent', 0)} sent "
+                     f"({ii.get('week', 0)} this week), {ii.get('approved', 0)} approved")
+    lu = st.get("last_update") or {}
+    if lu.get("time"):
+        lines.append(f"Last NUworks check: {str(lu['time']).replace('T', ' ')}")
+    if st.get("rows_error"):
+        lines.append(f"Sheet: {st['rows_error']}")
+    todo = [t for t in st.get("todo") or [] if t.get("kind") != "assistant"]
+    if todo:
+        lines += ["", "NEXT, SOONEST DEADLINE FIRST:"]
+    for t in todo[:8]:
+        what = TODO_WORDS.get(t.get("kind"), str(t.get("kind") or "").replace("_", " "))
+        when = f", closes {t['closes_text']}" if t.get("closes_text") and not str(t["closes_text"]).startswith("no ") \
+            else ""
+        lines.append(f"- {t.get('company') or ''}: {what}{when}")
+    return {"title": week_title(st), "kind": "text", "text": clip("\n".join(lines), TEXT_LONG),
+            "actions": [{"label": "Back", "local": "back"}], "poll": 60}
+
+
+TODO_WORDS = {"site": "its company site still owed", "company": "for the assistant (company site)",
+              "urgent": "to review, closing soon", "intern_approved": "internship approved, to apply"}
+
+
+def deck(source, after=""):
+    """Review cards: one per job, in Review's own order, DECK_BATCH at a time (after: the last card the glasses have)."""
+    gui = _gui()
+    r = gui.review("approve", source=source, quick=True)
+    found = r["jobs"]
+    start = next((i + 1 for i, j in enumerate(found) if j["id"] == after), 0) if after else 0
+    batch = found[start:start + DECK_BATCH]
+    word = "co-ops" if source == "nuworks" else "internships"
+    return {"title": f"Review {word}: {r['total']}", "kind": "deck", "source": source, "total": r["total"],
+            "more": start + len(batch) < len(found), "after": after or None,
+            "cards": [card(j, source) for j in batch],
+            "empty": f"Nothing to review in {word}. New ones come with the next update."}
+
+
+def job_facts(j, d):
+    """The lines every card starts with."""
+    closes = j.get("closes_text") or d.get("closes_text") or ""
+    when = (("SOON: " if j.get("soon") else "") + f"Closes {closes}") if closes and not closes.startswith("no ") else \
+        "No deadline listed"
+    extra = [d.get("category_label") or j.get("category_label"), d.get("posted_text"),
+             "featured" if d.get("featured") else None, *(d.get("flags") or [])]
+    return [j.get("company") or d.get("company") or "", j.get("title") or d.get("title") or "",
+            " | ".join(x for x in (d.get("pay"), d.get("location")) if x),
+            " | ".join(x for x in (f"{j['match']}% match" if j.get("match") is not None else "", when) if x),
+            " | ".join(x for x in extra if x)]
+
+
+def blocks_text(blocks):
+    out = []
+    for b in blocks or []:
+        t = str(b.get("text") or "").strip()
+        if not t:
+            continue
+        out.append(t.upper() if b.get("kind") == "header" else f"- {t}" if b.get("kind") == "bullet" else t)
+    return "\n".join(out)
+
+
+def card(j, source):
+    """One review card: what the job is, and what you can do about it."""
+    gui = _gui()
+    try:
+        d = gui.job(j["id"])
+    except Exception:  # (a posting whose details can't be read: the card says what the list knows)
+        d = {}
+    lines = [x for x in job_facts(j, d) if x]
+    if d.get("why"):
+        lines.append(f"Why: {d['why']}")
+    body = blocks_text(d.get("description"))
+    text = "\n".join(lines) + ("\n\n" + body if body else "")
+    decide = {"do": "decide", "id": j["id"], "source": source}
+    return {"id": j["id"], "title": line(f"{j.get('company', '')}: {j.get('title', '')}", TITLE_MAX),
+            "text": clip(text, TEXT_MAX),
+            "actions": [{"label": "Approve", "act": {**decide, "decision": "approve"}},
+                        {"label": "Not for me", "act": {**decide, "decision": "no"}},
+                        {"label": "Skip for now", "local": "next"},
+                        {"label": "Details", "go": f"job/{j['id']}"},
+                        {"label": "Back to the list", "local": "close"}]}
+
+
+def job(job_id):
+    """A job's whole posting (as much as the glasses take)."""
+    gui = _gui()
+    d = gui.job(job_id)  # (NotFound: the review list must have listed it)
+    j = {"id": job_id, "company": d.get("company"), "title": d.get("title"), "match": d.get("match"),
+         "closes_text": d.get("closes_text"), "soon": d.get("soon")}
+    lines = [x for x in job_facts(j, d) if x]
+    for label, v in (("Why", d.get("why")), ("Score", d.get("score")), ("Skills", ", ".join(d.get("skills") or []))):
+        if v:
+            lines.append(f"{label}: {v}")
+    text = "\n".join(lines)
+    for part in (blocks_text(d.get("description")), blocks_text(d.get("qualifications"))):
+        if part:
+            text += "\n\n" + part
+    source = "intern" if d.get("source") == "simplify" else "nuworks"
+    decide = {"do": "decide", "id": job_id, "source": source}
+    return {"title": f"{d.get('company', '')}: {d.get('title', '')}", "kind": "text", "text": clip(text, TEXT_LONG),
+            "actions": [{"label": "Approve", "act": {**decide, "decision": "approve"}},
+                        {"label": "Not for me", "act": {**decide, "decision": "no"}},
+                        {"label": "Back", "local": "back"}]}
+
+
+SHORT = {"approve": "approve submit?", "waiting": "answer it", "prompt": "its terminal asks", "finish": "went through?",
+         "answered": "closing", "working": "working"}
+ORDER = {"approve": 0, "finish": 1, "waiting": 2, "prompt": 3, "working": 4, "answered": 5}
+
+
+def waiting():
+    """The assistant sessions running here, what waits on you first; and a question from the run going on."""
+    gui, review = _gui(), _review()
+    items = []
+    task = gui.APP.task
+    if task and task.state == "running" and task.question:
+        items.append({"label": f"{task_line(task)}: {question_label(task.question)}", "go": "run"})
+    found = []
+    for s in (review.sessions() if gui.REMOTE else []):
+        word, _ = review.status(s)
+        st, info = s["state"], s["info"]
+        company = st.get("company") or info.get("company") or f"slot {s['slot']}"
+        since = (s.get("attention") or {}).get("since")
+        # (no "3m ago" here: a label that ticks would redraw the list, and its highlight, at every read)
+        found.append((ORDER.get(word, 9), -(float(since) if since else 0), {
+            "label": line(f"{company}: {SHORT.get(word, word)}"), "go": f"session/{s['slot']}/{review.key(s)}"}))
+    items += [x for _, _, x in sorted(found, key=lambda t: t[:2])]
+    if not items:
+        items = [{"label": "Nothing waits on you", "act": {"do": "refresh"}}]
+    n = sum(1 for o, _, _ in found if o <= 3) + (1 if task and task.state == "running" and task.question else 0)
+    return {"title": f"Waiting on you: {n}" if n else "Assistants", "kind": "menu", "items": unique(items), "poll": 5}
+
+
+def _session(slot, key):
+    """The session in this slot, if it is still the one the glasses opened (its key), else None."""
+    review = _review()
+    s = review.session(int(slot)) if _gui().REMOTE else None
+    return s if s and review.key(s) == key else None
+
+
+def gone(what="That session has ended."):
+    return {"title": "Ended", "kind": "text", "text": f"{what}\nIt is no longer in the list.",
+            "actions": [{"label": "Back", "local": "back"}]}
+
+
+def session(slot, key):
+    """One assistant session: what it says, and the End menu."""
+    review = _review()
+    s = _session(slot, key)
+    if not s:
+        return gone()
+    v = review.view(s)
+    word = v["status"]
+    base = {"slot": int(slot), "key": key}
+    since = (s.get("attention") or {}).get("since")
+    lines = [": ".join(x for x in (v.get("company"), v.get("title")) if x), v.get("where") or "",
+             (v.get("text") or "") + (f" (since {time.strftime('%H:%M', time.localtime(float(since)))})"
+                                      if since and word not in ("working", "answered") else "")]
+    if word == "prompt":
+        lines.append("Answer it in its terminal: on your phone (NUauto's page) or laptop.")
+    elif word == "waiting":
+        lines.append("It needs a typed answer: reply on your phone (NUauto's page).")
+    if v.get("message"):
+        lines += ["", v["message"]]
+    actions = []
+    a = v.get("approval")
+    if a and a.get("answered"): # (until the agent moves on, its state still says it asks)
+        lines += ["", f"Submit answered: {a['answered']} (by {a.get('by') or 'you'}). The agent picks it up in a moment."]
+    if a and not a.get("answered"):
+        actions += [{"label": "Review and approve submit", "go": f"submit/{slot}/{key}"},
+                    {"label": "Decline submit", "act": {"do": "session", "op": "decline", "id": a["id"], **base},
+                     "confirm": "Decline: tell it not to submit?"}]
+    company = v.get("company") or "this job"
+    if word == "finish":
+        for op, label in (("y", "It went through"), ("n", "Not submitted"), ("free", "No: it wants free-response"),
+                          ("laptop", "No: do it on the laptop")):
+            actions.append({"label": label, "act": {"do": "session", "op": "finish", "answer": op, **base},
+                            "confirm": f"{label}: {company}?"})
+    elif word != "answered":
+        actions += [{"label": "End: it went through", "act": {"do": "session", "op": "end_yes", **base},
+                     "confirm": f"End it: {company} went through (Applied)?"},
+                    {"label": "End: not submitted", "act": {"do": "session", "op": "end_no", **base},
+                     "confirm": f"End it: {company} not submitted?"},
+                    {"label": "End: drop it", "go": f"drop/{slot}/{key}"},
+                    {"label": "End: requires free-response", "act": {"do": "session", "op": "free", **base},
+                     "confirm": "End it: it wants answers in your own words?"},
+                    {"label": "End: do it on the laptop", "act": {"do": "session", "op": "laptop", **base},
+                     "confirm": "End it: do this one on the laptop?"}]
+    actions.append({"label": "Back", "local": "back"})
+    status = "Submit answered" if a and a.get("answered") else SHORT.get(word, word)
+    return {"title": f"{v.get('company') or ''}: {status}", "kind": "text",
+            "text": clip("\n".join(x for x in lines if x is not None), TEXT_LONG), "actions": unique(actions), "poll": 4}
+
+
+def submit_text(a):
+    """What the glasses show before you approve a Submit: the guard's own question (what, where, every guess you
+    haven't confirmed and every answer you changed), whole, or None when the glasses can't show all of it."""
+    url = re.sub(r"^https?://", "", a.get("url") or "")
+    text = glyphs(f"IT WILL: {a.get('what') or ''}\nON: {url}\n\n{a.get('why') or ''}\n\n"
+                  "The page's screenshot is on your phone (NUauto's page).")
+    return text if len(text) <= TEXT_LONG - 120 else None
+
+
+def submit(slot, key):
+    """Approve a Submit: the whole review, then a hold (read to the end first when it is long)."""
+    review = _review()
+    s = _session(slot, key)
+    if not s:
+        return gone()
+    v = review.view(s)
+    a = v.get("approval")
+    title = f"Approve submit? {v.get('company') or ''}"
+    back = {"label": "Back", "local": "back"}
+    if not a:
+        return {"title": title, "kind": "text", "text": "No Submit waits in this session now (answered, or it moved "
+                "on).", "actions": [back], "poll": 4}
+    if a.get("answered"):
+        return {"title": title, "kind": "text", "text": f"Answered: {a['answered']} (by {a.get('by') or 'you'}). The "
+                "agent picks it up in a moment.", "actions": [back], "poll": 4}
+    text = submit_text(a)
+    base = {"slot": int(slot), "key": key, "id": a["id"]}
+    decline = {"label": "Decline submit", "act": {"do": "session", "op": "decline", **base},
+               "confirm": "Decline: tell it not to submit?"}
+    if text is None:
+        return {"title": title, "kind": "text", "text": "This review is too long for the glasses to show whole. "
+                "Approve or decline it on your phone (NUauto's page).", "actions": [decline, back], "poll": 4}
+    if not a.get("waiting"):
+        text += "\n\nIt stopped waiting for you: Approve gives it a pass for exactly this action, for 10 minutes."
+    long_ = len(text) > SHORT_TEXT
+    text += ("\n\nRead to here? To approve: hold the ring 1 s, then let go." if long_ else
+             "\n\nTo approve: hold the ring 1 s, then let go.")
+    return {"title": title, "kind": "text", "text": text, "read_to_end": long_,
+            "hold": {"label": "approve the submit", "act": {"do": "session", "op": "approve", **base}},
+            "actions": [decline, back], "poll": 4}
+
+
+def drop(slot, key):
+    """End: drop it: why."""
+    s = _session(slot, key)
+    if not s:
+        return gone()
+    base = {"do": "session", "op": "drop", "slot": int(slot), "key": key}
+    return {"title": "Drop it: why?", "kind": "menu", "items": unique(
+        [{"label": label, "act": {**base, "why": why}, "confirm": f"Drop it ({label.lower()})? The row becomes Failed."}
+         for why, label in REASONS] + [{"label": "Back", "local": "back"}])}
+
+
+def question_label(q):
+    return line(q.get("label") or re.sub(r"\s*\[.*$", "", q.get("prompt") or "") or "a question", 40)
+
+
+PLACEHOLDER = re.compile(r"^(select|select one|choose|choose one|please select|--.*|-)$", re.I)  # (as the page's)
+
+
+def run_choices(q):
+    """[(value, label)]: the answers a run's question takes from the glasses (as the page offers them: a dropdown's
+    options without its "Select..."; a menu's keys); [] when it needs typing."""
+    kind = q.get("kind")
+    if kind == "menu":
+        return [(o.get("key"), o.get("label") or o.get("key")) for o in q.get("options") or [] if o.get("key")]
+    if kind == "option" or (kind == "unknown" and q.get("field_type") == "select"):
+        every = [c for c in q.get("choices") or [] if isinstance(c, str) and c.strip()]
+        return [(c, c) for c in [c for c in every if not PLACEHOLDER.match(c.strip())] or every]
+    return []
+
+
+def run_reply(q, body):
+    """The reply the run takes for a choice made on the glasses (the page's own: answers.py), or None: only one of this
+    question's own choices, or Skip this job (none on a menu: Not sure is one of its options)."""
+    kind = q.get("kind")
+    if body.get("skip"):
+        return None if kind == "menu" else {"how": "stop"} if kind == "unknown" else {"answer": ""}
+    value = body.get("answer")
+    if not isinstance(value, str) or value not in [v for v, _ in run_choices(q)]:
+        return None
+    return {"how": "new", "answer": value} if kind == "unknown" else {"answer": value}
+
+
+def run():
+    """The run going on here (Apply, the NUworks side...): where it is, its last lines, its question, Stop."""
+    gui = _gui()
+    t = gui.APP.task
+    back = {"label": "Back", "local": "back"}
+    if not t:
+        return {"title": "No run", "kind": "text", "text": "Nothing runs here now. Start Apply from your phone or "
+                "laptop: its browser is watched there.", "actions": [back], "poll": 10}
+    v = t.view(max(0, t.total() - 8))
+    stopping = v["state"] == "running" and t.stopping
+    lines = [f"{t.label or t.kind}: {'stopping (as Ctrl+C)...' if stopping else v['state']}"]
+    row = v.get("row") or {}
+    if row.get("row") and v["state"] == "running":
+        lines.append(f"Now: row {row['row']} {row.get('company') or ''} - {row.get('title') or ''}")
+    if v.get("done_rows"):
+        lines.append(f"Done: {len(v['done_rows'])} (" + ", ".join(
+            f"{d.get('row')} {d.get('outcome', '')}".strip() for d in v["done_rows"][-4:]) + ")")
+    if v.get("wait_until") and v["wait_until"] > time.time():
+        lines.append(f"Next in {int(v['wait_until'] - time.time())} s")
+    if v.get("queue"):
+        lines.append(f"Queued: {len(v['queue'])} more")
+    actions, q = [], v.get("question")
+    if q and v["state"] == "running":
+        kind, choices = q.get("kind"), run_choices(q)
+        base = {"do": "run_answer", "task": t.id, "id": q.get("id")}
+        what = q.get("label") or re.sub(r"\s*\[.*$", "", q.get("prompt") or "")
+        lines += ["", f"{'NO SAVED ANSWER' if kind == 'unknown' else 'IT ASKS'}: {what}"]
+        if kind == "unknown":
+            lines.append("Your answer is saved to the answer bank, for whenever this question comes up.")
+        if choices and len(choices) <= LIST_MAX - 4:
+            lines.append("Tap for the choices.")
+            actions += [{"label": f"{n}. {label}", "act": {**base, "answer": value}, "confirm": f"Answer: {label}?"}
+                        for n, (value, label) in enumerate(choices, 1)]
+        else:
+            lines.append("Answer it on your phone or laptop (it needs typing" +
+                         (", or has too many choices)." if choices else ")."))
+        if kind != "menu":
+            actions.append({"label": "Skip this job", "act": {**base, "skip": True},
+                            "confirm": "Skip this job? Its row becomes Needs Human."})
+    if v.get("log"):
+        lines += ["", "LOG:"] + [str(x) for x in v["log"][-8:]]
+    if stopping:  # (as the page's Force stop: only if Stop does nothing)
+        actions.append({"label": "Force stop (if Stop did nothing)", "act": {"do": "run_stop", "task": t.id, "force": True},
+                        "confirm": "Force stop? Kills it at once; a row whose Submit was clicked stays Needs Human."})
+    elif v["state"] == "running":
+        actions.append({"label": "Stop the run", "act": {"do": "run_stop", "task": t.id},
+                        "confirm": "Stop the run (as Ctrl+C)?"})
+    actions.append(back)
+    return {"title": f"{'Apply run' if t.kind == 'apply' else t.label or t.kind}: {v['state']}", "kind": "text",
+            "text": clip("\n".join(lines), TEXT_LONG), "actions": unique(actions),
+            "poll": 2 if v["state"] == "running" else 10}
+
+
+def attention():
+    """What waits on you now, for every screen's top line: {"count", "text"} or None."""
+    gui = _gui()
+    waits = gui.waiting_sessions() if gui.REMOTE else []
+    t = gui.APP.task
+    asks = bool(t and t.state == "running" and t.question)
+    n = len(waits) + asks
+    if not n:
+        return None
+    first = waits[0] if waits else None
+    text = f"{first.get('company') or 'an assistant'}: {SHORT.get(first.get('status'), 'waits')}" if first else \
+        "the run asks you"
+    return {"count": n, "text": line(text, 36)}
+
+
+# ---------------------------------------------------------------- actions
+
+def act(body):
+    """One action from the glasses (an item's "act"), through the page's own functions."""
+    gui = _gui()
+    do = body.get("do")
+    if do == "refresh":
+        return {}
+    if do == "decide":
+        decision, job_id = body.get("decision"), str(body.get("id") or "")
+        if decision not in ("approve", "no"):
+            raise gui.Refused("Unknown decision.")
+        r = gui.APP.queue.get(job_id) or {}
+        out = gui.decide({"id": job_id, "mode": "approve", "decision": decision})
+        company = line(r.get("company") or "the job", 30)
+        undo = {"do": "undo", "id": job_id, "row": out.get("row"), "previous": out.get("previous"),
+                **({"tab": out["tab"]} if out.get("tab") else {})}
+        if decision == "approve":
+            row = out.get("row")
+            where = f" (row {row}{', Other jobs' if out.get('tab') == 'other' else ''})" if row else ""
+            return {"toast": f"Approved: {company}{where}", "done": job_id,
+                    "undo": {"label": line(f"Undo: approved {company}"), "act": undo}}
+        return {"toast": f"Not for me: {company}", "done": job_id,
+                "undo": {"label": line(f"Undo: not for me {company}"), "act": undo}}
+    if do == "undo":
+        gui.undo({k: body.get(k) for k in ("id", "row", "previous", "tab") if k in body})
+        return {"toast": "Undone."}
+    if do == "session":
+        return session_act(body)
+    if do == "run_answer":
+        t = gui.APP.task
+        q = t.question if t and t.id == body.get("task") and t.state == "running" else None
+        if not q or q.get("id") != body.get("id"):
+            raise gui.Refused("That question is no longer open.")
+        reply = run_reply(q, body)
+        if reply is None:
+            raise gui.Refused("That is not one of its answers.")
+        gui.answer({"task": t.id, "id": q.get("id"), "reply": reply})
+        label = dict(run_choices(q)).get(body.get("answer"), body.get("answer"))
+        return {"toast": "Skipped: the row becomes Needs Human." if body.get("skip") else line(f"Answered: {label}", TOAST_MAX)}
+    if do == "run_stop":
+        force = body.get("force") is True
+        gui.stop({"task": body.get("task"), "force": force})
+        return {"toast": "Force-stopped." if force else "Stopping the run (as Ctrl+C)."}
+    raise gui.Refused("Unknown action.")
+
+
+SESSION_OPS = ("approve", "decline", "end_yes", "end_no", "drop", "free", "laptop", "finish")
+
+
+def session_act(body):
+    """A tap on an assistant session (gui.assistant_post: the session's key, the approval's id). Approve only with the
+    plugin's hold (held) on the whole review (submit_text: never one the glasses had to cut)."""
+    gui, review = _gui(), _review()
+    op = body.get("op")
+    if op not in SESSION_OPS:
+        raise gui.Refused("Unknown action.")
+    slot, key = body.get("slot"), str(body.get("key") or "")
+    post = {"slot": slot, "key": key, "do": op}
+    if op in ("approve", "decline"):
+        post["id"] = str(body.get("id") or "")
+    if op == "approve":
+        s = _session(slot, key) if str(slot).isdigit() and re.fullmatch(r"[0-9a-f]{16}", key) else None
+        a = review.view(s).get("approval") if s else None
+        if not body.get("held"):
+            raise gui.Refused("Approving a Submit takes a hold on the glasses (or your phone).")
+        if a and a.get("id") == post["id"] and submit_text(a) is None:
+            raise gui.Refused("This review is too long for the glasses: approve it on your phone.")
+    if op == "drop":
+        post["why"] = body.get("why") if body.get("why") in dict(REASONS) else "other"
+    if op == "finish":
+        post["answer"] = body.get("answer") if body.get("answer") in ("y", "n", "free", "laptop") else None
+        if post["answer"] is None:
+            raise gui.Refused("Unknown answer.")
+    r = gui.assistant_post(post)
+    message = str(r.get("message") or "")
+    done = bool(r.get("closing")) or message in ("Approved.", "Declined.")
+    return {"toast": line(message, TOAST_MAX) or "Done.", "back": done}
+
+
+# ---------------------------------------------------------------- pairing
+
+_tries = []
+_tries_lock = threading.Lock()
+_origins = set()
+
+
+def pair(body):
+    """A glasses pairing code (review.make_code) -> the glasses' key. CODE_TRIES wrong codes in CODE_WINDOW cancel
+    every open glasses code (8 characters can't be guessed in 10 tries, but nobody gets more)."""
+    gui, review = _gui(), _review()
+    now = time.time()
+    with _tries_lock:
+        _tries[:] = [t for t in _tries if now - t < CODE_WINDOW]
+        if len(_tries) >= CODE_TRIES:
+            raise gui.Refused("Too many wrong codes: wait a few minutes, then make a new one (nuauto glasses pair).")
+    name = " ".join(str(body.get("name") or "").split())[:40] or "glasses"
+    key = review.pair(str(body.get("code") or ""), name, kind=review.GLASSES)
+    if not key:
+        with _tries_lock:
+            _tries.append(now)
+            if len(_tries) >= CODE_TRIES:
+                review.drop_codes(review.GLASSES)
+        raise gui.Refused("That code is wrong, used or expired (each works once, for 10 minutes). Make a new one: "
+                          "nuauto glasses pair")
+    return {"key": key, "name": name, "protocol": PROTOCOL}
+
+
+def note_origin(device, origin):
+    """The first Origin each glasses device sends, once in logs/review.log: where the installed app's page lives (the
+    Even docs don't say), for docs/GLASSES.md."""
+    mark = (device or {}).get("id"), origin
+    if mark not in _origins:
+        _origins.add(mark)
+        _review()._log(f"glasses {(device or {}).get('name', '?')}: requests come from origin {origin or '(none)'}")
+
+
+# ---------------------------------------------------------------- command line (the laptop builds and serves the plugin)
+
+def need(tool, why):
+    path = shutil.which(tool)
+    if not path:
+        sys.exit(f"{tool} is not installed: {why} (docs/GLASSES.md, SETUP).")
+    return path
+
+
+def laptop_only(what):
+    if config.FROZEN or not os.path.isdir(GLASSES_DIR):
+        sys.exit(f"{what} needs NUauto's source checkout (its glasses/ folder): docs/GLASSES.md.")
+    if config.IS_SERVER:
+        sys.exit(f"{what} runs on your laptop; the homelab only serves the glasses' screens.")
+    need("npm", "Node.js 22.13 or later builds the glasses app")
+
+
+def tailscale_ip():
+    """This computer's Tailscale address (the phone reaches it there)."""
+    try:
+        r = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        r = None
+    ip = (r.stdout.split() or [""])[0] if r and r.returncode == 0 else ""
+    if not re.fullmatch(r"100\.\d+\.\d+\.\d+", ip):
+        sys.exit("Can't find this computer's Tailscale address (`tailscale ip -4`): is Tailscale up?")
+    return ip
+
+
+def homelab_base():
+    """The homelab's NUauto page, as the glasses reach it: its Tailscale address (web_listen_host) and port."""
+    try:
+        host = _review().listen_host() if config.HAS_SERVER else ""
+    except Exception:
+        host = ""
+    if not host:
+        sys.exit("No homelab page to point the glasses at: set up NUauto on your homelab first (docs/REMOTE.md).")
+    return f"http://{host}:{_review().PORT}"
+
+
+def package_id(manifest):
+    """The app's id on Even Hub: ids are global and this repo is public, so a fork sets its own (local_config.json
+    "glasses_package_id", reverse-DNS, lowercase)."""
+    own = str(config.LOCAL.get("glasses_package_id") or "").strip()
+    if own and not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}", own):
+        sys.exit('local_config.json "glasses_package_id" must look like com.yourname.nuauto (lowercase).')
+    return own or manifest["package_id"]
+
+
+def npm_deps():
+    """glasses/node_modules, installed (or brought in line with package-lock.json)."""
+    lock, mods = os.path.join(GLASSES_DIR, "package-lock.json"), os.path.join(GLASSES_DIR, "node_modules")
+    stamp = os.path.join(mods, ".package-lock.json")
+    if not os.path.isdir(mods) or not os.path.exists(stamp) or os.path.getmtime(stamp) < os.path.getmtime(lock):
+        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=GLASSES_DIR, check=True)
+
+
+def start_demo(host, port):
+    """The demo homelab page (made-up data) on this computer, for the glasses to test against: (process, ready)."""
+    p = subprocess.Popen(config.self_cmd("gui", "--demo", "--remote", "--no-open", "--listen", host, "--port",
+                                         str(port)), stdout=subprocess.PIPE, text=True,
+                         env={**os.environ, "NUAUTO_DEMO_PACE": os.environ.get("NUAUTO_DEMO_PACE", "0.3")})
+    ready = json.loads(p.stdout.readline() or "{}")
+    if not ready.get("port"):
+        p.terminate()
+        sys.exit("The demo homelab page did not start (is that port free?).")
+    return p, ready
+
+
+def stop_all(procs):
+    for p in procs:
+        if p.poll() is None:
+            p.terminate()
+    for p in procs:
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+def build(demo=False):
+    """glasses/ built for the homelab's page (or, demo, this computer's demo page) and packed for Even Hub:
+    work/glasses/nuauto-<version>[-demo].ehpk, with its app.json (the page's address in the network whitelist: written
+    here, never committed)."""
+    laptop_only("Building the glasses app")
+    need("evenhub", "npm i -g @evenrealities/evenhub-cli packs the app")
+    base = f"http://{tailscale_ip()}:{DEMO_PORT}" if demo else homelab_base()
+    npm_deps()
+    subprocess.run(["npm", "run", "build"], cwd=GLASSES_DIR, check=True, env={**os.environ, "VITE_NUAUTO_BASE": base})
+    with open(os.path.join(GLASSES_DIR, "package.json")) as f:
+        pkg = json.load(f)
+    version, sdk = pkg["version"], pkg["dependencies"]["@evenrealities/even_hub_sdk"]
+    with open(os.path.join(GLASSES_DIR, "app.template.json")) as f:
+        manifest = json.load(f)
+    manifest["version"], manifest["package_id"] = version, package_id(manifest)
+    for p in manifest.get("permissions") or []:
+        if p.get("name") == "network":
+            p["whitelist"] = [base]
+    out = os.path.join(config.WORK_DIR, "glasses")
+    os.makedirs(out, exist_ok=True)
+    app_json = os.path.join(out, "app.json")
+    with open(app_json, "w") as f:
+        json.dump(manifest, f, indent=2)
+    ehpk = os.path.join(out, f"nuauto-{version}{'-demo' if demo else ''}.ehpk")
+    subprocess.run(["evenhub", "pack", app_json, os.path.join(GLASSES_DIR, "dist"), "-o", ehpk, "--sdk-ver", sdk],
+                   check=True)
+    pid, q = manifest["package_id"], shlex.quote(ehpk)
+    print(f"\nBuilt {ehpk}\n  for {base}" + (" (the demo page: `nuauto glasses dev --demo` serves it)" if demo else "")
+          + "\nUpload it to your Even Hub account (only you can install it; docs/GLASSES.md, INSTALL):\n"
+          "  evenhub login     (once)\n"
+          f"  evenhub create {q} --package-id {pid} --name NUauto --tagline \"NUauto on your glasses\"   (the first time)\n"
+          f"  evenhub upload {q} --package-id {pid} -m \"what changed\"                                 (after that)\n"
+          "Then in the Even app: Me > Apps > Private builds > Install. To keep it running with the phone locked, make it\n"
+          f"a beta with yourself as its tester: evenhub promote {version} --package-id {pid} --to beta, then\n"
+          f"evenhub testers add <your Even account email> --package-id {pid}, and accept the invite.")
+
+
+def dev(demo=False, sim=False):
+    """The plugin's dev server (Vite) for the Even app's Scan QR over Tailscale (sim: on this computer, in Even's
+    simulator), against the homelab's page or (demo) a demo page started here. Ctrl+C stops everything."""
+    laptop_only("Serving the glasses app")
+    host = "127.0.0.1" if sim else tailscale_ip()
+    procs = []
+    try:
+        code = None
+        if demo:
+            p, ready = start_demo(host, DEMO_PORT)
+            procs.append(p)
+            base, code = f"http://{host}:{ready['port']}", ready.get("glasses_code")
+        else:
+            base = homelab_base()
+        npm_deps()
+        procs.append(subprocess.Popen(["npm", "run", "dev", "--", "--host", host, "--port", str(DEV_PORT),
+                                       "--strictPort"], cwd=GLASSES_DIR, env={**os.environ, "VITE_NUAUTO_BASE": base}))
+        time.sleep(3)
+        url = f"http://{host}:{DEV_PORT}/"
+        if code:  # (demo: the app pairs itself with the demo page's one-time code)
+            url += "?" + urlencode({"base": base, "pair": code})
+        if sim:
+            need("evenhub-simulator", "npm i -g @evenrealities/evenhub-simulator shows the glasses on this computer")
+            procs.append(subprocess.Popen(["evenhub-simulator", url, "--automation-port", str(SIM_PORT)]))
+        else:
+            need("evenhub", "npm i -g @evenrealities/evenhub-cli prints the QR")
+            subprocess.run(["evenhub", "qr", "--url", url])
+            print("In the Even app: Even Hub > (developer) Scan QR. The phone must be on Tailscale.")
+        print(f"\nThe glasses app: {url}\nIts NUauto page: {base}" + (" (demo: made-up data)" if demo else ""))
+        print("It pairs itself with the demo page." if code else
+              "Pairing: `nuauto glasses pair` makes a code; type it on the phone, in NUauto's page there.")
+        if sim:
+            print(f"The simulator's automation API: http://127.0.0.1:{SIM_PORT} (its README)")
+        print("Ctrl+C stops it.")
+        while all(p.poll() is None for p in procs):
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_all(procs)
+
+
+def pair_cli(argv):
+    name = " ".join(a for a in argv if not a.startswith("-")) or "glasses"
+    if not config.IS_SERVER:  # the laptop: the code is made where the devices live
+        if not config.HAS_SERVER:
+            sys.exit("The glasses talk to NUauto's page on your homelab: set that up first (docs/REMOTE.md).")
+        from nuauto import sync
+        sys.exit(sync.ssh(f"cd {shlex.quote(config.SERVER_DIR)} && .venv/bin/nuauto glasses pair " + shlex.quote(name)))
+    if not config.REMOTE_APP:
+        sys.exit("Turn on NUauto on your homelab first: the laptop's Settings > Homelab > NUauto on your homelab.")
+    code = _review().make_code(name)
+    print(f"Glasses pairing code: {code}\n  (once, within {_review().PAIR_TTL // 60} minutes) In the Even app, open "
+          "NUauto: its page on the phone asks for it.")
+
+
+def main(argv):
+    cmd, rest = (argv[0] if argv else ""), argv[1:]
+    if cmd == "pair":
+        return pair_cli(rest)
+    if cmd == "build":
+        return build(demo="--demo" in rest)
+    if cmd in ("dev", "sim"):
+        return dev(demo="--demo" in rest, sim=cmd == "sim")
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

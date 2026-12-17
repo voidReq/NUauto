@@ -1,0 +1,16 @@
+{
+  "package_id": "com.nuauto.glasses",
+  "edition": "202601",
+  "name": "NUauto",
+  "version": "0.0.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Talks to NUauto on your own homelab (over Tailscale) for your job lists and its assistant's questions.",
+      "whitelist": []
+    }
+  ],
+  "supported_languages": ["en"]
+}

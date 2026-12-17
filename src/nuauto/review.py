@@ -5,7 +5,9 @@ web_listen_host:8766, the homelab's Tailscale IP: only your own devices reach it
 Mark-done tunnel (that one forwards 8765). This module holds what the app's homelab parts are made of:
   - pairing: `nuauto review pair` makes a one-time link (10 minutes); open it on your phone, press Pair: a long random
     key goes in a cookie there (HttpOnly, SameSite=Strict) and the homelab keeps only its hash
-    (local/review_devices.json). Discord links only point to the page: no power by themselves.
+    (local/review_devices.json). Discord links only point to the page: no power by themselves. The glasses app
+    (glasses.py, docs/GLASSES.md) pairs with a short code instead (make_code, `nuauto glasses pair`): a device of kind
+    "glasses", whose key works only on /api/glasses/* (and a browser's never there).
   - each running assistant session (assist.sessions), for the app's Assistants screen (#/assistant/<slot>):
     a Submit waiting for you (what it will click and on which page, the guesses you haven't confirmed, what you changed,
     anything typed with no answer behind it, the screen when it asked; Approve / Decline with a note: the guard waits up
@@ -45,6 +47,8 @@ COOKIE = "nuauto_review"
 DEVICES = os.path.join(config.LOCAL_DIR, "review_devices.json")
 PAIRING = os.path.join(config.LOCAL_DIR, "review_pair.json")
 PAIR_TTL = 600         # seconds a pairing link works (once)
+BROWSER, GLASSES = "browser", "glasses"  # kinds of paired device: a browser's cookie; the glasses app's Bearer key
+CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # a glasses code's (no I, L, O, 0, 1: nothing to mix up)
 MAX_REPLY = 4000       # characters typed into a session at once
 TERMINAL_LINES = 60
 
@@ -95,32 +99,69 @@ def _locked(path):
 
 # ---------- devices ----------
 
-def make_pairing(name="phone"):
-    """A one-time pairing link (PAIR_TTL)."""
-    code = secrets.token_urlsafe(18)
+def _store_code(code, name, kind):
     now = time.time()
     with _locked(PAIRING) as p:
         for k in [k for k, v in p.items() if v.get("until", 0) < now]:
             del p[k]
-        p[_hash(code)] = {"name": name[:40], "until": now + PAIR_TTL}
+        p[_hash(code)] = {"name": name[:40], "until": now + PAIR_TTL, **({"kind": kind} if kind != BROWSER else {})}
+
+
+def make_pairing(name="phone"):
+    """A one-time pairing link (PAIR_TTL), for a browser (its cookie)."""
+    code = secrets.token_urlsafe(18)
+    _store_code(code, name, BROWSER)
     return f"http://{listen_host()}:{PORT}/pair?c={code}"
 
 
-def pair(code, name=""):
-    """Use up a pairing code: a new device key (for its cookie), or None (wrong, used or expired)."""
+def make_code(name="glasses"):
+    """A one-time pairing code for the glasses app (glasses.py; PAIR_TTL): 8 letters and digits you type on the phone,
+    shown as ABCD-EFGH. Good only for /api/glasses/pair (a browser's /pair never takes it, nor the glasses a link's)."""
+    code = "".join(secrets.choice(CODE_LETTERS) for _ in range(8))
+    _store_code(code, name, GLASSES)
+    return f"{code[:4]}-{code[4:]}"
+
+
+def norm_code(code):
+    """What was typed, as make_code wrote it: upper case, without spaces or dashes."""
+    return re.sub(r"[^A-Z0-9]", "", str(code or "").upper())
+
+
+def drop_codes(kind):
+    """Cancel every open pairing code of this kind (too many wrong ones were tried). Returns how many."""
     with _locked(PAIRING) as p:
-        entry = p.pop(_hash(code or ""), None)
+        gone = [k for k, v in p.items() if v.get("kind", BROWSER) == kind]
+        for k in gone:
+            del p[k]
+    if gone:
+        _log(f"cancelled {len(gone)} open {kind} pairing code(s) after too many wrong ones")
+    return len(gone)
+
+
+def pair(code, name="", kind=BROWSER):
+    """Use up a pairing code of this kind: a new device key (a browser's cookie, or the glasses' Bearer key), or None
+    (wrong, used, expired, or a code for the other kind, which stays usable)."""
+    code = norm_code(code) if kind == GLASSES else (code or "")
+    with _locked(PAIRING) as p:
+        entry = p.get(_hash(code))
+        if entry is not None and entry.get("kind", BROWSER) == kind:
+            del p[_hash(code)]
+        else:
+            entry = None
     if not entry or entry.get("until", 0) < time.time():
         return None
     key = secrets.token_urlsafe(32)
+    label = (" ".join(str(name).split()) or entry["name"])[:40]
     with _locked(DEVICES) as d:
-        d[_hash(key)] = {"name": (name.strip() or entry["name"])[:40], "paired": datetime.now().isoformat(timespec="minutes")}
-    _log(f"paired a device: {(name.strip() or entry['name'])[:40]}")
+        d[_hash(key)] = {"name": label, "paired": datetime.now().isoformat(timespec="minutes"),
+                         **({"kind": kind} if kind != BROWSER else {})}
+    _log(f"paired a device: {label}" + (f" ({kind})" if kind != BROWSER else ""))
     return key
 
 
-def device(key):
-    """The paired device with this key ({"name", "paired", "id"}), or None."""
+def device(key, kind=BROWSER):
+    """The paired device of this kind with this key ({"name", "paired", "kind", "id"}), or None. A glasses key is
+    never a browser's (it works only on /api/glasses/*), nor the other way round."""
     if not key:
         return None
     try:
@@ -128,7 +169,9 @@ def device(key):
             found = json.load(f).get(_hash(key))
     except (OSError, ValueError):
         return None
-    return {**found, "id": device_id(_hash(key))} if found else None
+    if not found or found.get("kind", BROWSER) != kind:
+        return None
+    return {**found, "kind": kind, "id": device_id(_hash(key))}
 
 
 def device_id(key_hash):
@@ -143,8 +186,8 @@ def devices():
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
-    return sorted(({"id": device_id(h), "name": d.get("name", ""), "paired": d.get("paired", "")}
-                   for h, d in data.items()), key=lambda d: d["paired"])
+    return sorted(({"id": device_id(h), "name": d.get("name", ""), "paired": d.get("paired", ""),
+                    "kind": d.get("kind", BROWSER)} for h, d in data.items()), key=lambda d: d["paired"])
 
 
 def unpair(which):
@@ -799,7 +842,7 @@ def main(argv):
         if not devs:
             return print("No paired devices. `nuauto review pair` makes a link.")
         for d in devs:
-            print(f"{d['name']:20} paired {d['paired']}")
+            print(f"{d['name']:20} paired {d['paired']}" + ("  (glasses)" if d["kind"] == GLASSES else ""))
         return
     if argv[:1] == ["unpair"] and len(argv) == 2:
         n = unpair(argv[1])

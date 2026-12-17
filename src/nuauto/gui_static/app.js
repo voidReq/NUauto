@@ -2552,9 +2552,10 @@ screens.settings = async (view) => {
   function devicesPanel() {
     const name = el("input", { type: "text", placeholder: "e.g. phone", maxlength: "40", "aria-label": "Name of the device", testid: "pair-name" });
     return el("div", { class: "stack", testid: "devices" }, el("h3", { text: "Paired devices" }),
-      el("p", { class: "small muted", text: "The browsers that can use NUauto on your homelab (over Tailscale only). A browser is paired once; unpair one you no longer use, or lost." }),
+      el("p", { class: "small muted", text: "The browsers (and glasses: docs/GLASSES.md) that can use NUauto on your homelab (over Tailscale only). A browser is paired once; unpair one you no longer use, or lost." }),
       el("ul", { class: "list" }, ...(d.devices || []).map((x) => el("li", { testid: `device-${x.id}` },
         el("div", { class: "what" }, el("b", { text: x.name || "device" }), x.id === d.this ? el("span", { class: "chip accent", text: "this one" }) : null,
+          x.kind === "glasses" ? el("span", { class: "chip", text: "glasses" }) : null,
           el("div", { class: "small muted", text: `paired ${String(x.paired || "").replace("T", " ")}` })),
         x.id === d.this ? null : el("button", { class: "btn small danger", text: "Unpair", testid: `unpair-${x.id}`, onclick: () =>
           confirmBox(`Unpair ${x.name || "this device"}?`, "Its browser can't use NUauto on your homelab any more (pair it again any time).", "Unpair", async () => {
