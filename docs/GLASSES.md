@@ -133,8 +133,10 @@ START AN ASSISTANT (2026-12-17, my request: "how do we start agent sessions?"; g
   is the page's Start now (Apply > Company sites), from the glasses.
 - Home > Start an assistant (n ready): the rows an assistant can start on now (company: title), in the queue's order; the
   top line says how many assistants are free. "All 3 assistants are working" (to Waiting on you) when none is; "Not now:
-  n (why)": the others by group (waiting for a slot, its job site or the weekly cap; check first; do it on the laptop),
-  each with why.
+  n (why)": the others by group (waiting for a slot, its job site or the weekly cap; check first), each with why.
+- What it lists (glasses.offered; the count on Home and the widget's too): never the laptop's rows (Do it on the
+  laptop: they never start on the homelab), and no NUworks (co-op) rows while co-op updates are off (Settings > Jobs),
+  so only the Other jobs tab's internships (2026-12-17, my request). The page's Company sites still shows every row.
 - A row: company, title, tab and row, where it stands; Start it now, after a Yes. Through the page's own Start now
   (gui.remote_assist_start -> review.start_now: a free slot, its job site free, the caps, its records, the laptop mark):
   a refusal comes back in its words ("Not started: ..."). Started: "Started Acme: it shows up in a few seconds", back to

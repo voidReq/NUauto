@@ -232,8 +232,7 @@ def home():
     pair = [interns, coops] if st.get("focus") == "intern" else [coops, interns]
     items += [x for x in pair if x and (x is interns or st.get("coop_updates", True))]
     if gui.REMOTE and config.REMOTE_ASSIST:
-        q = queue_soon()
-        ready = sum(1 for r in q["rows"].values() if r.get("start")) if q else None
+        ready = ready_count(queue_soon())
         items.append({"label": "Start an assistant" + (f" ({ready} ready)" if ready is not None else ""), "go": "start"})
     if task:
         items.append({"label": task_line(task), "go": "run"})
@@ -891,8 +890,22 @@ def queue_soon(max_age=HOME_QUEUE_S, read=True):
     return data
 
 
+def offered(rows):
+    """The queue rows the glasses show ([(key "tab-row", row)]: Start an assistant, its count on Home, the widget's).
+    Never the laptop's (they don't start on the homelab), and no NUworks (co-op) rows while co-op updates are off
+    (Settings > Jobs: you have your co-op; the Other jobs tab's internships stay). 2026-12-17, my request."""
+    coops = config.coop_updates()
+    return [(k, r) for k, r in rows if r.get("group") != "laptop" and (coops or not k.startswith("jobs-"))]
+
+
+def ready_count(q):
+    """How many of the rows the glasses show can start now (None before the queue's first read)."""
+    return sum(1 for _, r in offered(q["rows"].items()) if r.get("start")) if q else None
+
+
 def _queue_rows():
-    """(the queue, its rows in its order: [(key "tab-row", row)]), or (a text screen, None) when it can't be had."""
+    """(the queue, the rows the glasses show in its order: [(key "tab-row", row)]: offered), or (a text screen, None)
+    when it can't be had."""
     gui = _gui()
     if not gui.REMOTE:
         raise gui.NotFound()
@@ -904,11 +917,12 @@ def _queue_rows():
     if not q or q.get("error") or "rows" not in q:
         return {"title": "Start an assistant", "kind": "text", "actions": [BACK], "poll": START_POLL,
                 "text": (q or {}).get("error") or "The queue can't be read now: it tries again in a moment."}, None
-    return q, sorted(q["rows"].items(), key=lambda kv: kv[1].get("order", 0))
+    return q, offered(sorted(q["rows"].items(), key=lambda kv: kv[1].get("order", 0)))
 
 
 def start_list():
-    """The rows an assistant can start on now (the page's Start now, under Company sites), and why the others wait."""
+    """The rows an assistant can start on now (the page's Start now, under Company sites), and why the others wait; only
+    the rows the glasses show (offered: not the laptop's, no co-ops while co-op updates are off)."""
     q, rows = _queue_rows()
     if rows is None:
         return q
@@ -923,7 +937,8 @@ def start_list():
         items.append({"label": f"Not now: {len(later)} (why)", "go": "start/why"})
     if not items:
         return {"title": "Start an assistant", "kind": "text", "actions": [BACK], "poll": START_POLL,
-                "text": "Nothing to start: no Approved company-site row waits for an assistant."}
+                "text": "Nothing to start: no Approved company-site row waits for an assistant."
+                        + ("" if config.coop_updates() else " (Co-op updates are off: NUworks rows aren't listed.)")}
     return {"title": f"Start an assistant | {free} of {slots} free", "kind": "menu", "items": unique(items),
             "poll": START_POLL}
 
@@ -1024,8 +1039,7 @@ def widget(body, rid=None):
     w, c, ii = st.get("week") or {}, st.get("counts") or {}, st.get("internships") or {}
     a = gui.assistants()
     working = len(a["sessions"])
-    q = queue_soon(WIDGET_QUEUE_S, read=False) if config.REMOTE_ASSIST else None
-    ready = sum(1 for r in q["rows"].values() if r.get("start")) if q else None
+    ready = ready_count(queue_soon(WIDGET_QUEUE_S, read=False)) if config.REMOTE_ASSIST else None
     reviews = ([f"{c.get('review', 0)} co-ops to review"] if st.get("coop_updates", True) else []) + \
         ([f"{ii.get('review', 0)} internships to review"] if ii.get("on") else [])
     items = (["Apply run: asks you"] if asks else []) + \

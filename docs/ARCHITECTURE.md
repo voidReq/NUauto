@@ -274,9 +274,10 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_glasses   the glasses routes on the demo homelab: auth (Bearer only, kinds, Host, CORS, limits), every screen within
                  the glasses' limits, Review approve / undo, sessions (the hold, stale ids, End, drop), an Apply run's
                  question, Stop / Force stop, the try limit; voice: who is offered it, the clip route's checks, the
-                 answer screen, Send only on its own session; Start an assistant (the queue, refusals; its taps in
-                 process); the widget (its token, its text, the layout's boxes) and notifications (the recipient id,
-                 one at a time); Tailscale HTTPS (the 127.0.0.1 listener, the Host)
+                 answer screen, Send only on its own session; Start an assistant (the queue, refusals, what it lists:
+                 no laptop rows, no co-ops while they are off; its taps in process); the widget (its token, its text,
+                 the layout's boxes) and notifications (the recipient id, one at a time); Tailscale HTTPS (the
+                 127.0.0.1 listener, the Host)
   test_voice     voice.py: the pinned package, clip checks, rate_of, the worker process (kept, restarted when it errs,
                  crashes or hangs, idle stop, no words in its log; faster-whisper itself is not needed)
   test_glasses_js    the glasses app's typecheck and vitest (glasses/tests: gestures, layout and pages, the app's state
