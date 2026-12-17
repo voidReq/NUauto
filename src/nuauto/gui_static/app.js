@@ -209,8 +209,33 @@ function gone(msg, title) {
 const S = { state: null, checks: [], route: null, screen: null, task: null, taskAfter: 0, taskLog: [],
             openQuestion: null, gone: false, lastTaskState: {}, routes: 0 };
 
-async function pollState() {
-  if (S.gone) return;
+// One /api/state at a time: a call while one is on its way gets one more read after it (shared by every call meanwhile),
+// and resolves when that one is back (a caller that waits sees what changed since its call); a slow answer never piles
+// up requests behind it.
+function pollState() {
+  if (S.gone) return Promise.resolve();
+  if (S.pollRunning) {
+    if (!S.pollNext) S.pollNext = S.pollRunning.then(() => { S.pollNext = null; return pollState(); });
+    return S.pollNext;
+  }
+  S.pollRunning = readState().catch((e) => console.error(e)).finally(() => { S.pollRunning = null; });
+  return S.pollRunning;
+}
+
+// Every second for a while (an assistant was just started or ended: it shows, or leaves, in a second or two), then
+// every 3 s again.
+function pollSoon(ms) {
+  S.fastUntil = Math.max(S.fastUntil || 0, Date.now() + (ms || 20000));
+  if (S.fastTimer) return;
+  const tick = () => {
+    if (Date.now() > S.fastUntil || S.gone) { S.fastTimer = null; return; }
+    pollState();
+    S.fastTimer = setTimeout(tick, 1000);
+  };
+  S.fastTimer = setTimeout(tick, 1000);
+}
+
+async function readState() {
   try {
     S.state = await api.get("/api/state");
   } catch (e) { return; }
@@ -218,10 +243,12 @@ async function pollState() {
   // a read of the sheet found it changed (a run finished, a row was applied, another window changed it): lists show it at once
   const sheetChanged = S.sheetVersion !== undefined && S.state.sheet_version !== S.sheetVersion;
   S.sheetVersion = S.state.sheet_version;
-  // an assistant started or ended (in its own terminal window): the Apply lists say which rows have one
+  // an assistant started, ended or waits for you: the Apply lists say which rows have one. Only that changed: the screen
+  // redraws its rows from the sessions alone (assistants), never reading both lists again
   const assistantsChanged = S.assistants !== undefined && S.state.assistants !== S.assistants;
   S.assistants = S.state.assistants;
-  if ((sheetChanged || assistantsChanged) && S.screen && S.screen.refresh) S.screen.refresh();
+  if (S.screen && (sheetChanged || (assistantsChanged && !S.screen.assistants)) && S.screen.refresh) S.screen.refresh();
+  else if (assistantsChanged && S.screen && S.screen.assistants) S.screen.assistants();
   if (S.screen && S.screen.update) S.screen.update(S.state);
   noticeAssistants(S.state.todo);
   const t = S.state.task;  // this machine's run: followed unless a run on the homelab is being followed and still going
@@ -1202,9 +1229,8 @@ const NU_SECTIONS = [
   ["agent", "Company site needed", "These send you to the company's own site. The assistant (Claude) applies there with you, and asks you before anything is submitted."],
   ["manual", "By hand on NUworks", "NUworks wants something only you can give (a cover letter, a transcript, an answer in your words). The assistant can do these with you on NUworks: it drafts the cover letter for you to approve, uploads it and your transcript, and asks you before it submits."],
   ["owed", "Still owed", "Submitted on one side; the other side still needs doing."],
-  ["laptop", "Do on the laptop", () => onHomelab() ?
-    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant in NUauto on your laptop, or apply yourself." :
-    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant here, or apply yourself."],
+  ["laptop", "Do on the laptop", () => `The homelab won't start these: the site refused its browser (a sign-in page with no way in), or asks for a captcha on every application (SmartRecruiters). ${onHomelab() ?
+    "Start the assistant in NUauto on your laptop, or apply yourself." : "Start the assistant here, or apply yourself."}`],
   ["applied", "Applied", null],
   ["interview", "Interview", null],
   ["interview2", "Interview 2", null],
@@ -1216,9 +1242,8 @@ const NU_SECTIONS = [
 ];
 const OTHER_SECTIONS = [
   ["ready", "Ready to apply", "Apply starts the assistant (Claude) on that job's own site; nothing is submitted without your review."],
-  ["laptop", "Do on the laptop", () => onHomelab() ?
-    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant in NUauto on your laptop, or apply yourself." :
-    "The site refused the homelab's browser (a sign-in page with no way in), so the homelab won't start these again. Start the assistant here, or apply yourself."],
+  ["laptop", "Do on the laptop", () => `The homelab won't start these: the site refused its browser (a sign-in page with no way in), or asks for a captcha on every application (SmartRecruiters). ${onHomelab() ?
+    "Start the assistant in NUauto on your laptop, or apply yourself." : "Start the assistant here, or apply yourself."}`],
   ["expired", "Closed postings", "Approved, but the posting's closing date has passed: the assistant skips them. Drop one (More) to clear it."],
   ["applied", "Applied", null],
   ["interview", "Interview", null],
@@ -1668,9 +1693,22 @@ screens.apply = async (view) => {
       el("button", { class: "btn small", text: "Follow it here", testid: "btn-follow-homelab", onclick: () => { followHomelabTask(); drawPane(); } }));
   }
 
+  // only the assistant sessions changed (one started, waits for you, ended): /api/assistants (no sheet read, a few KB)
+  // goes on both lists, and they are drawn again; a full reload under way meanwhile wins (it carries them too)
+  async function assistantsOnly() {
+    const mine = reloads;
+    let a;
+    try { a = await api.get("/api/assistants"); } catch (e) { return; }
+    if (mine !== reloads) return;
+    const keep = ["sessions", "slots", "homelab", "homelab_review", "linked", "queue"];
+    for (const t of ["nuworks", "other"]) if (ok(data[t])) keep.forEach((k) => { data[t][k] = a[k]; });
+    S.queue = a.queue || null;
+    draw();
+  }
+
   await reload(true);
   // refresh: the sheet changed (a run finished, a row was applied, something was done elsewhere): read the lists again
-  return { task: () => { drawRun(); if (S.task && S.task.state !== "running") reload(); else if (queueKey() !== drawnQueue) drawPane(); },
+  return { assistants: assistantsOnly, task: () => { drawRun(); if (S.task && S.task.state !== "running") reload(); else if (queueKey() !== drawnQueue) drawPane(); },
     update: () => {  // redraw when a run starts or ends here, or one starts or ends on the homelab (its "Follow it here")
       const ht = S.state && S.state.homelab_link && S.state.homelab_link.task, key = ht ? `${ht.id}:${ht.state}` : "";
       if (running() !== drawnRunning || key !== drawnHomelab) { drawnHomelab = key; drawPane(); }
@@ -1883,6 +1921,7 @@ function assistantStartButton(d, r, tab, testid, args) {
       starting[key] = Date.now() + 45000;
       const ok = await action("assist", onHomelab() ? args.body : { ...args.body, on: "homelab" });
       if (!ok) delete starting[key];
+      else pollSoon(45000);  // it shows in a few seconds: the lists follow it every second meanwhile
       const redraw = () => { if (S.screen && S.screen.reload) S.screen.reload(); };
       redraw();  // the queue says it runs now; the button stays "Starting…" until its session shows
       if (ok) setTimeout(() => { if (starting[key]) { delete starting[key]; redraw(); } }, 45500);  // it never showed: Apply again
@@ -1897,7 +1936,7 @@ function assistantStartButton(d, r, tab, testid, args) {
       btn.disabled = true;
       btn.textContent = "Starting…";
       setTimeout(() => { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } }, 5000);
-      action("assist", args.body);
+      action("assist", args.body).then((r) => { if (r) pollSoon(); });
     } });
   return chip ? el("span", { class: "row" }, chip, startHere) : startHere;
 }
@@ -2223,7 +2262,7 @@ screens.assistant = async (view) => {
       const r = await api.post(api_, { slot: Number(slot), key: who, ...body });
       toast(r.message);
       if (body.do === "reply") reply.value = "";
-      if (r.closing) { sessionStorage.setItem("applyTab", "assistants"); location.hash = "#/apply"; return; }
+      if (r.closing) { pollSoon(); sessionStorage.setItem("applyTab", "assistants"); location.hash = "#/apply"; return; }
     } catch (e) { fail(e); }
     version = null;
     load();

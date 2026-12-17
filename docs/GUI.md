@@ -148,7 +148,8 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  flag as if it were yours: it is about the job, set also on jobs you never applied to, and NUworks never
                  shows a student whom an employer picked), Interview, Interview 2, Accepted, Rejected, Proposed, Dropped or failed, Other rows;
                  Recent runs here at the end. Both tabs: Do on the laptop (2026-12-16, my request), after the sections
-                 still to do: their rows marked "do it on the laptop" (the homelab's browser was refused, assist.LAPTOP_MARK)
+                 still to do: their rows marked "do it on the laptop" (the homelab's browser was refused, assist.LAPTOP_MARK;
+                 or, with remote_assist, a job on a captcha site, assist.LAPTOP_SITES: row_view's on_laptop, laptop_site)
                  leave Company site needed, By hand on NUworks, Still owed or Ready to apply for it (sections.laptop, each
                  row's was: the section it left, whose buttons it keeps); open, counted in the tab's number. The
                  other tab: Ready to apply (Approved: the assistant; an internship whose posting has closed leaves it for
@@ -198,8 +199,9 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  Add a job (manage.py; a dialog): NUworks co-op or Other job, Approved or Proposed, link; a NUworks link
                  fills company / title / match from your job data (/api/sheet/lookup also says which tab a link belongs
                  in); the screen then shows the tab it went to.
-                 Homelab sessions are read through the link every 20 s, else `nuauto assist sessions` over ssh every
-                 minute (3 s for 45 s after a start; never in view or demo mode). On the homelab's own page and on the
+                 Homelab sessions are read through the link every 20 s (GET /api/assistants there: one cheap request,
+                 no sheet read), else `nuauto assist sessions` over ssh every minute (after a start or a tap on one of its
+                 screens: every second through the link, every 3 s over ssh, for 45 s; never in view or demo mode). On the homelab's own page and on the
                  linked laptop each assistant row shows its place in the queue (review.queue_view: starts next by itself /
                  ready / what it waits for) and Apply starts it there (the button stays "Starting…" until its session
                  shows, up to 45 s; refused with the reason otherwise).
@@ -210,9 +212,15 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  answer it (its screen; a laptop session: its terminal window).
                  The lists follow the sheet by themselves: /api/state carries sheet_version (+1 each time a read finds
                  either tab changed); the server reads both tabs again after every finished row and run, when an assistant
-                 session starts or ends, and when they are 30 s old; the open screen reloads when sheet_version changes
+                 session ends (gui.sessions_ended: when it leaves the lists, again REREAD_AFTER s later as its launcher
+                 writes the row, and when it lets its slot go; a session that starts or waits for you changes no row), and
+                 when they are 30 s old; the open screen reloads when sheet_version changes
                  (each /api/jobs answer says which version its rows are as new as, so its own reload is not followed by a
                  second one that would close an open menu). Each tab is drawn as soon as its own answer comes (SPEED).
+                 When only the sessions changed (/api/state's assistants: one started, waits for you, ended), the screen
+                 takes them from /api/assistants and redraws its rows; it doesn't read both lists again. A session you
+                 end from its screen (End, or the end question) leaves the lists at once (gui.closing_hide, CLOSING_FOR s
+                 while it closes), here and on the linked laptop.
                  "At most" keeps what you typed. The menu's count is Approved + the assistant's rows + retries.
   Insights       NUworks co-ops / "<term> internships" switch when internships are on (2026-10-16; remembered for the
                  session): each its own pool, applications and sheet tab (insights.collect / collect_intern). Where that
@@ -369,6 +377,15 @@ SPEED (2026-10-22, my request: "the apply page takes quite a while to load")
 - Buttons: one whose click starts something slower shows it at once (aria-busy, busyWhile) and takes no second click
   until it is done; sheet changes show "Updating the sheet…". Switching screens shows Loading… at once; a screen you
   already left never takes over.
+- Assistant sessions (2026-12-16, my request: "heavy latency when I start a session, and when I end one; often things
+  don't reload after a start"): a start, a wait or an end no longer reads the sheet and both lists again (only an end
+  does, gui.sessions_ended; the screen redraws from /api/assistants); the page asks /api/state every second for a while
+  after a start or an end (app.js pollSoon), one request at a time (pollState: a call meanwhile waits for the next
+  answer); the linked laptop reads the homelab every second then, one cheap request (/api/assistants, not /api/company +
+  /api/state); End answers once /exit is typed (review.end_session background: the pause, Enter and check go on behind;
+  it waited up to 5 s), and the session leaves the lists at once (closing_hide). The internship Review list, made again
+  whenever a sheet row changes (every session end), keeps its pool while data/ and the settings stay the same
+  (intern.pool_for: about 3 s of CPU each time before, which slowed every request in that process).
 
 HEALTH (health.py; the same checks `nuauto doctor` prints, `nuauto doctor --json`)
   check     how                                                               GUI runs it
@@ -542,6 +559,10 @@ API (JSON; all need the cookie; POSTs need X-NUauto: 1)
                              page's answers through the link: a session's screen, its run (with "where": "homelab"), their
                              pictures; a tap on a session's screen, its run's question, its Stop (refusals carry the
                              homelab page's own words)
+  GET  /api/assistants       the sessions alone, cheap (no sheet read): sessions, slots, homelab, homelab_review, linked,
+                             queue (never waited for once read: an old one comes at once, a new one is read behind it),
+                             task (the running one, no log), commit, running (every session holding a slot, closing ones
+                             too). The Apply screen redraws from it; the laptop's link reads the homelab's with it.
   GET  /api/company          agent / other / site / retry rows, sessions (the assistants running now: slot, row, tab,
                              company, host, since, attention: {kind waiting|approve, since, said} while it waits for you)
                              and slots (how many may); queue (the homelab: review.queue_view, or {"error"}); the laptop's link

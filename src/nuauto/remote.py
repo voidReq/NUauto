@@ -96,9 +96,11 @@ def match_of(notes):
 
 def candidates(main_rows, other_rows, closes=None, today=None, other_closes=None):
     """The rows the queue may start, best first: [{"tab", "row", "url", "row_url", "host", "company", "title", "closes",
-    "match", "laptop", "hand", "site"}] (host: its job site, assist.site_key; row_url: the sheet row's own link; hand: a
-    row worked on NUworks itself (assist.by_hand_target), which only you start: it needs you there; site: an Applied
-    row whose company site is still owed (assist.site_target): only you start it, and it counts toward no limit).
+    "match", "laptop", "laptop_site", "hand", "site"}] (host: its job site, assist.site_key; row_url: the sheet row's own
+    link; laptop: marked "do it on the laptop"; laptop_site: its link is on a job site the homelab leaves to the laptop
+    (assist.laptop_site: SmartRecruiters) or None; hand: a row worked on NUworks itself (assist.by_hand_target), which
+    only you start: it needs you there; site: an Applied row whose company site is still owed (assist.site_target):
+    only you start it, and it counts toward no limit).
     closes(row) -> its closing date or None (NUworks rows; apply.row_closes); other_closes: the same for the Other jobs
     tab's rows (intern.closes_func). A row past its deadline is never a candidate. Pure apart from those."""
     from nuauto import assist
@@ -124,7 +126,7 @@ def candidates(main_rows, other_rows, closes=None, today=None, other_closes=None
                 continue  # past its deadline
             out.append({"tab": "jobs", "row": r.number, "url": url, "row_url": r.url, "host": assist.site_key(url), "company": r.company,
                         "title": r.title, "closes": day, "match": match_of(r.notes), "laptop": assist.LAPTOP_MARK in r.notes,
-                        "hand": hand, "site": site})
+                        "laptop_site": assist.laptop_site(url), "hand": hand, "site": site})
     for r in other_rows or []:
         url, _ = assist.other_target(r)
         if url:
@@ -132,7 +134,8 @@ def candidates(main_rows, other_rows, closes=None, today=None, other_closes=None
             if day and day < today:
                 continue  # the posting has closed
             out.append({"tab": "other", "row": r.number, "url": url, "row_url": r.url, "host": assist.site_key(url), "company": r.company,
-                        "title": r.title, "closes": None, "match": match_of(r.notes), "laptop": assist.LAPTOP_MARK in r.notes})
+                        "title": r.title, "closes": None, "match": match_of(r.notes), "laptop": assist.LAPTOP_MARK in r.notes,
+                        "laptop_site": assist.laptop_site(url)})
     urgent = lambda c: c["closes"] is not None and (c["closes"] - today).days <= jobs.URGENT_DAYS  # noqa: E731
     return sorted(out, key=lambda c: (not urgent(c), c["closes"] if urgent(c) else date.max, -c["match"],
                                       c["tab"] != "jobs", c["row"]))
@@ -143,6 +146,19 @@ OUTCOME_UNKNOWN = ("a Submit was approved in its last session and nobody said wh
 
 
 LAPTOP_WHY = "marked: do it on the laptop (the homelab's browser was refused there)"
+
+
+def laptop_site_why(site):
+    """Why the homelab leaves a row to the laptop when its link is on such a job site (assist.LAPTOP_SITES)."""
+    from nuauto import assist
+    return f"a {site} job: do it on the laptop ({assist.LAPTOP_SITE_WHY})"
+
+
+def laptop_why(why):
+    """True for a reason the homelab leaves a row to the laptop: marked (LAPTOP_WHY), or its job site (laptop_site_why)."""
+    from nuauto import assist
+    return why == LAPTOP_WHY or why in {laptop_site_why(s) for s in assist.LAPTOP_SITES.values()}
+
 SITE_WHY = "Applied on NUworks, its company site still owed: yours to start"
 HAND_WHY = "by hand on NUworks: yours to start (it needs you there: the NUworks login, your cover letter)"
 AUTO_OFF = {"jobs": "NUworks rows don't start by itself (off in Settings): yours to start",
@@ -166,6 +182,8 @@ when manual). Pure (tests/test_remote.py)."""
             why = "a session is on it"
         elif c.get("laptop") or (same and rec.get("answer") == "laptop"):
             why = LAPTOP_WHY
+        elif c.get("laptop_site"):  # (SmartRecruiters: captchas on every application) not even when you start it here
+            why = laptop_site_why(c["laptop_site"])
         elif same and rec.get("approved") and rec.get("answer") not in ("y", "n", "laptop"):
             why = OUTCOME_UNKNOWN
         elif c.get("hand") and not manual:  # never by itself: it needs you there

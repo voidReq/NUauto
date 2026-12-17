@@ -74,7 +74,9 @@ Company-site agent
   assist.py       the agent. run() / run_locked() start `claude`; hook_main() -> hook() -> pre_hook() / decide() /
                   update_after() is the guard; bank() the answer-bank command; assist_target(), by_hand_target(),
                   other_target(), nuworks_side(), nuworks_side_now() / nuworks_side_due() / nuworks_side_state() (the
-                  homelab's NUworks side by itself); slot / site / row locks; Bank (which answer file a run uses).
+                  homelab's NUworks side by itself); slot / site / row locks; Bank (which answer file a run uses);
+                  LAPTOP_SITES / laptop_site() / leave_for_laptop() / end_main() (the homelab leaves SmartRecruiters jobs
+                  to the laptop: its post hook stops the agent, a helper types /exit).
   accounts.py     the job-site logins the agent makes: site(), password_for() (placeholders), never(), candidates_for(),
                   export() / to_bitwarden(), import_own().
   mail.py         read-only Gmail: lookup() (pick, find_code, find_link), login(), ready() / days_left(); session()
@@ -153,7 +155,8 @@ MAIN FLOWS
   nuauto assist <row> / assist other <row>
     assist.run: find_row, check_limits (NUworks rows), row + slot + job-site locks, the homelab's claim; run_locked: a
     logs/<stamp>_assist_row<N>/ dir with mcp.json + settings.json (hooks), `claude` with the Playwright MCP browser. Every
-    tool call -> `assist.py hook pre|post` -> decide() / update_after(); answer-bank Bash -> bank(). After /exit, "did you
+    tool call -> `assist.py hook pre|post` -> decide() / update_after() (on the homelab, a SmartRecruiters page ->
+    leave_for_laptop: continue false, `assist.py end-laptop` types /exit); answer-bank Bash -> bank(). After /exit, "did you
     submit?" (on the homelab the End menu's answer, END_FILE, instead); y -> sheet.mark_applied_by_hand -> (company-site
     NUworks rows) nuworks_side -> apply.submit_nuworks_side; on the homelab the QUEUED note, then nuworks_side_now (no
     window), and the timer's nuworks_side_due (remote.auto) for one NUworks was busy for.
@@ -239,7 +242,8 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
                  short links, zshah101's format (as_listings, places, 30 days seen), the same job on several lists
                  (Workday requisitions, reworded titles, repeat openings on every list and their count, US citizens
                  only from any list), Review queue (a hidden copy's row or rating counts)
-  test_assist    the agent's guard, answer bank, slots, passwords, uploads, by-hand rows
+  test_assist    the agent's guard, answer bank, slots, passwords, uploads, by-hand rows, SmartRecruiters pages on the
+                 homelab (leave_for_laptop, end_main)
   test_accounts  accounts.py: sites, Bitwarden export / import of your own logins
   test_mail      mail.py: Gmail's format, which mail counts, the `email` command
   test_alerts    alerts.py: which mail is an alert, reading LinkedIn's (its real layout) and Handshake's (job cards,
@@ -248,7 +252,9 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
                  another inbox), the alerts in intern.py (merge, dedupe: an unreadable alert job never hides a list's,
                  unread at once, the season flag, refresh), postings' LinkedIn / Handshake block
   test_workday   workday.py: Candidate Home's address, statuses, where a password may go, row matching (no browser)
-  test_remote    remote.py: queue, claims, nuworks_turn, assist.run's claim step; Today's internship items (gui.intern_todo, gui.focus)
+  test_remote    remote.py: queue (SmartRecruiters rows: laptop_site), claims, nuworks_turn, assist.run's claim step, run_locked's
+                 ends (laptop.json); gui.row_view's laptop chip; Today's internship items (gui.intern_todo, gui.focus); the
+                 homelab read, /api/assistants, sessions_ended, closing_hide
   test_review    review.py and the homelab app's handler rules, sessions' backend
   test_screen    screen.py commands, address rules; one real start / stop where Xvfb etc. are installed
   test_share     answer banks, settings, logins both machines share (sync.share)

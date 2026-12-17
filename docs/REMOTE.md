@@ -109,9 +109,9 @@ NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
   submit one).
 - On the homelab's page, Apply shows each company-site row's place in it (review.queue_view, read again every 20 s
   at most): "starts next by itself", "ready to start" (Start now), or what it waits for (a slot, its job site, the
-  weekly cap; check first: a Submit approved, outcome not given; marked: do it on the laptop); the internships tab's
-  "Sort: the queue's order" (the default there); and Apply > Assistants' line with what starts by itself, its hours,
-  the free slots and the NUworks applications left.
+  weekly cap; check first: a Submit approved, outcome not given; marked: do it on the laptop, or a SmartRecruiters job);
+  the internships tab's "Sort: the queue's order" (the default there); and Apply > Assistants' line with what starts by
+  itself, its hours, the free slots and the NUworks applications left.
 - A row that has had a session (started by the queue or by you) never starts again by itself (local/assist_auto.json):
   if it ended without "Applied", it waits for you: Start now on its row in Apply, or `nuauto assist start other 12`.
 - Not applying (closed, a duplicate, a bad location): Drop (pick the reason). The row becomes Failed with "Dropped
@@ -124,7 +124,11 @@ NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
 - Some sites refuse an automated browser (they show it a sign-in page with no way to register). End such a session
   with "End: do it on the laptop" (or "No: do it on the laptop" at "Did it go through?"): no question after, and the
   row's Notes get "DO ON THE LAPTOP..." (assist.LAPTOP_MARK, at the end): the homelab never starts it again, and the
-  app lists it under Do on the laptop in its tab of Apply (start the assistant there, or apply yourself). NUauto never disguises
+  app lists it under Do on the laptop in its tab of Apply (start the assistant there, or apply yourself). SmartRecruiters jobs
+  (2026-12-16, my request: captchas on every application) are the laptop's by themselves (assist.LAPTOP_SITES): a row
+  whose link is there never starts here (not even Start now: "a SmartRecruiters job: do it on the laptop", in the "Do it
+  on the laptop" group; the app lists it under Do on the laptop too), and a session whose browser reaches a SmartRecruiters
+  page ends by itself, its row marked the same way, with no question after (docs/ASSIST.md, THE END). NUauto never disguises
   its browser to get past such a site.
 - (2026-11-06, my request) An application that wants answers in my own words: "End: requires free-response" (or "No:
   it wants free-response answers" at "Did it go through?"; f in a terminal): no question after, the row's Notes get
@@ -187,7 +191,10 @@ AN ASSISTANT'S SCREEN (#/assistant/<slot> in the homelab's app; review.view / ac
                     NUworks job's NUworks side then goes by itself; a Still owed row: its company site done), End: not
                     submitted (= No), End: requires free-response (above), End: do it on the laptop, End: drop it.
                     The first two write the answer in the run folder (assist.END_FILE, review.end_with) before /exit;
-                    if /exit can't be typed the file goes again and nothing changes.
+                    if /exit can't be typed the file goes again and nothing changes. Every End answers once /exit is
+                    typed (its Enter and the check that it ended go on behind: review.end_session background); the
+                    screen goes back to the list, where the session is gone at once (End: do it on the laptop too, since
+                    2026-12-16).
                     End: drop it (a posting that has closed, a duplicate, a bad location; 2026-11-04, my request): the
                     row becomes Failed through sheet.drop with the reason (like Drop in Apply), dropped.json
                     (assist.DROP_FILE) keeps the run from asking "Did it go through?", then /exit; back to the list.
@@ -283,8 +290,9 @@ THE LAPTOP'S LINK (link.py, 2026-10-15, my request: "as much support and smooth 
   page only ever talks to the laptop's server (/api/homelab/...). What the homelab's page refuses, it refuses here too,
   with the same words: the same rules, checked in one place.
 - Linked, the laptop's app also: reads the homelab's sessions, queue and running task through it every 20 s
-  (gui.LINK_EVERY; ssh every 60 s without it; every 3 s for 45 s after a start or an answer there, gui.homelab_soon, so
-  a new session shows at once and its row's button says "Starting..." until it does); opens a homelab session's screen
+  (gui.LINK_EVERY, one cheap request: GET /api/assistants; ssh every 60 s without it; every second through the link,
+  every 3 s over ssh, for 45 s after a start or an answer there, gui.homelab_soon, so a new session shows at once and
+  its row's button says "Starting..." until it does; one you end from its screen leaves the lists at once, gui.closing_hide); opens a homelab session's screen
   inside this window (#/assistant/h<slot>: approve its Submit, reply, end it); shows each company-site row's place in the
   homelab's queue, with "Start on the homelab" next to "Start here" (greyed out with the queue's reason when it can't
   start there now); Apply's "Run on: This computer / The homelab" (the homelab's page runs Apply on its virtual screen,

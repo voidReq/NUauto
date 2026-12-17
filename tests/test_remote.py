@@ -99,8 +99,8 @@ assert ("other", 2) not in [(c["tab"], c["row"]) for c in gone] and ("other", 3)
 c3 = dict(cands[0])
 assert c3.pop("row_url") == next(r.url for r in main_rows if r.number == 3)  # the sheet row's own link (Drop checks it)
 assert c3 == {"tab": "jobs", "row": 3, "url": "https://beta.icims.com/job/1", "host": "beta.icims.com", "company": "Co3",
-              "title": "Intern", "closes": TODAY + timedelta(days=2), "match": 50, "laptop": False, "hand": False,
-              "site": False}
+              "title": "Intern", "closes": TODAY + timedelta(days=2), "match": 50, "laptop": False, "laptop_site": None,
+              "hand": False, "site": False}
 # the laptop mark in a row's Notes (assist.LAPTOP_MARK) shows as "laptop" on that candidate, on either tab
 laptop_notes = ext("acme.wd5.myworkdayjobs.com") + " | match 80% | " + assist.LAPTOP_MARK + " (why)"
 lc = remote.candidates([row(2, "Needs Human", notes=laptop_notes), row(3, "Needs Human", notes=ext("b.example") + " | match 70%")],
@@ -108,6 +108,14 @@ lc = remote.candidates([row(2, "Needs Human", notes=laptop_notes), row(3, "Needs
                         row(3, "Approved", "https://jobs.example.org/2", "match 90%")], None, TODAY)
 assert {(c["tab"], c["row"]): c["laptop"] for c in lc} == {("jobs", 2): True, ("jobs", 3): False, ("other", 2): True, ("other", 3): False}
 assert all(c["laptop"] is False for c in cands)
+# (2026-12-16) a link on a job site the homelab leaves to the laptop (assist.LAPTOP_SITES: SmartRecruiters) shows as
+# "laptop_site" on that candidate, on either tab: a NUworks row's company link (in its Notes), an Other jobs row's own
+sr = remote.candidates([row(2, "Needs Human", notes=ext("jobs.smartrecruiters.com", "/Acme/744-intern") + " | match 80%")],
+                       [row(2, "Approved", "https://careers.smartrecruiters.com/Acme/x", "match 90%"),
+                        row(3, "Approved", "https://jobs.example.org/2", "match 90%")], None, TODAY)
+assert {(c["tab"], c["row"]): c["laptop_site"] for c in sr} == {("jobs", 2): "SmartRecruiters", ("other", 2): "SmartRecruiters",
+                                                                ("other", 3): None}, sr
+assert all(c["laptop_site"] is None for c in cands) and all(c["laptop"] is False for c in sr)
 nothing_urgent = [(c["tab"], c["row"]) for c in remote.candidates(main_rows, other_rows, None, TODAY)]   # no closing dates known
 assert nothing_urgent[:5] == [("other", 2), ("jobs", 4), ("jobs", 9), ("other", 3), ("jobs", 2)], nothing_urgent   # best match, NUworks first, sheet order
 assert ("jobs", 5) in nothing_urgent                                    # (no date known: not past its deadline)
@@ -202,6 +210,20 @@ assert rest == [(lap, LAPTOP_WHY)]
 # a skipped laptop row takes no slot and its host stays free
 go, rest = remote.plan([lap, d, b], [], [], {}, 1)
 assert [x for x, _ in go] == [d] and rest == [(lap, LAPTOP_WHY), (b, "waiting for a free slot")]
+# (2026-12-16, your request: "they all have captchas") a job site the homelab leaves to the laptop (SmartRecruiters):
+# never started there, not even by hand; it takes no slot and its host stays free; the mark's reason comes first
+SR_WHY = remote.laptop_site_why("SmartRecruiters")
+assert SR_WHY == "a SmartRecruiters job: do it on the laptop (captchas on every application)"
+srj = {**a, "laptop_site": "SmartRecruiters"}
+for manual in (False, True):
+    go, rest = remote.plan([srj, d, b], [], [], {}, 1, manual=manual)
+    assert [x for x, _ in go] == [d] and rest == [(srj, SR_WHY), (b, "waiting for a free slot")], manual
+assert remote.plan([{**srj, "laptop": True}], [], [], {}, 5)[1] == [({**srj, "laptop": True}, LAPTOP_WHY)]
+assert remote.plan([srj], [{"tab": "jobs", "row": 1, "host": "z.com"}], [], {}, 5)[1] == [(srj, "a session is on it")]
+assert [x for x, _ in remote.plan([{**a, "laptop_site": None}], [], [], {}, 5)[0]] == [{**a, "laptop_site": None}]
+# the queue's "laptop" group (review.queue_state) takes both reasons
+assert remote.laptop_why(SR_WHY) and remote.laptop_why(LAPTOP_WHY)
+assert not any(remote.laptop_why(w) for w in (remote.OUTCOME_UNKNOWN, remote.HAND_WHY, "waiting for a free slot", None))
 # any earlier session counts (a record exists for the URL), whoever started it; by hand it goes
 for rec in ({"url": a["url"]}, {"url": a["url"], "auto": False}, {"url": a["url"], "auto": True, "approved": False, "answer": "n"},
             {"url": a["url"], "approved": True, "answer": "y"}):
@@ -221,6 +243,7 @@ assert remote.can_start(lap, inp()) == LAPTOP_WHY
 assert remote.can_start(a, inp(records={"jobs-1": {"url": a["url"], "auto": True}})) is None          # by hand: earlier session is fine
 assert remote.can_start(a, inp(records={"jobs-1": {"url": a["url"], "approved": True, "answer": None}})) == remote.OUTCOME_UNKNOWN
 assert remote.can_start(a, inp(records={"jobs-1": {"url": a["url"], "answer": "laptop"}})) == LAPTOP_WHY
+assert remote.can_start(srj, inp()) == SR_WHY                                                         # (Start now)
 assert remote.can_start(d, inp()) is None and remote.can_start(a, inp()) is None                      # the same site, none running: each alone
 # the NUworks applications left (week and total): NUworks-tab rows only, one used per row started
 j1, j2, j3 = cand("jobs", 31, "j1.com"), cand("jobs", 32, "j2.com"), cand("jobs", 33, "j3.com")
@@ -1086,8 +1109,27 @@ finally:
     assist.sessions = real_sessions_fn
     restore("queue_inputs", "start", "record_started")
 
-# ---- gui.homelab_assistants: a cached background read
+# ---- the app's rows (gui.row_view, 2026-12-16): with the homelab's assistant, a row whose application is on
+# SmartRecruiters says "do it on the laptop" (on_laptop; laptop_site: the chip's reason); without one, nothing
 from nuauto import gui  # noqa: E402
+
+import dataclasses  # noqa: E402
+
+SR_ROW = sheet.Row(4, "https://careers.smartrecruiters.com/Acme/x", "Acme", "Intern", "Approved", "", "")
+try:
+    config.REMOTE_ASSIST = True
+    v_ = gui.row_view(SR_ROW, target=SR_ROW.url)
+    assert v_["on_laptop"] is True and v_["laptop_site"] == "SmartRecruiters" and v_["target"] == SR_ROW.url, v_
+    assert gui.row_view(SR_ROW)["on_laptop"] is False                                    # no application link: nothing
+    v_ = gui.row_view(dataclasses.replace(SR_ROW, notes="match 80% | " + assist.LAPTOP_MARK), target="https://jobs.lever.co/a/1")
+    assert v_["on_laptop"] is True and v_["laptop_site"] is None                         # the mark: as before
+    config.REMOTE_ASSIST = False                                                         # no homelab: nothing to leave to the laptop
+    v_ = gui.row_view(SR_ROW, target=SR_ROW.url)
+    assert v_["on_laptop"] is False and v_["laptop_site"] is None
+finally:
+    config.REMOTE_ASSIST = REAL_FLAGS[1]
+
+# ---- gui.homelab_assistants: a cached background read
 
 reads, gate = [], threading.Event()
 remote.homelab_sessions = lambda: (reads.append(1), gate.wait(5), [{"slot": 1, "tab": "other", "row": 3}])[2]
@@ -1166,6 +1208,91 @@ try:
 finally:
     assist.sessions = real_assist_sessions
 
+# ---- (2026-12-16) starting a session felt slow, and ending one: a session you end from its screen leaves the lists at
+# once (closing_hide), here and on the laptop; only a session that ENDED makes the sheet be read again (one that starts
+# or waits for you changes no row), twice (its launcher writes the row a moment after it leaves the lists) and once more
+# when it lets its slot go; /api/assistants is the cheap read the Apply screen and the laptop's link use
+real = (assist.sessions, gui.reread_sheet, gui.homelab_assistants, gui.APP.seen_assistants, dict(gui._homelab), gui.queue_info,
+        config.REMOTE_ASSIST)
+real_flags = (config.IS_SERVER, config.DEMO, gui.VIEW, config.REMOTE_APP)
+try:
+    config.REMOTE_ASSIST = True
+    held = [{"slot": 1, "tab": "other", "row": 6, "run": "/r/6"}, {"slot": 2, "tab": "jobs", "row": 4, "run": "/r/4"}]
+    assist.sessions = lambda: [dict(s) for s in held]
+    gui.homelab_assistants = lambda: []
+    gui._homelab["running"] = None
+    rereads = []
+    gui.reread_sheet = lambda delay=0: rereads.append(delay)
+    gui.APP.seen_assistants = None
+
+    def tick():
+        now_ = gui.assistants()["sessions"]
+        gui.sessions_ended(now_, [])
+        return [s["slot"] for s in now_]
+    assert tick() == [1, 2] and rereads == []                                 # the first look: nothing to compare with
+    held.append({"slot": 3, "tab": "other", "row": 9, "run": "/r/9"})
+    assert tick() == [1, 2, 3] and rereads == []                              # one started: no sheet read
+    held[0]["attention"] = {"kind": "waiting"}
+    assert tick() == [1, 2, 3] and rereads == []                              # one waits for you: no sheet read
+    gui.closing_hide("/r/4")                                                  # you ended slot 2 from its screen
+    assert tick() == [1, 3] and rereads == [0, gui.REREAD_AFTER]               # out of the lists now; read now and again soon
+    assert tick() == [1, 3] and rereads == [0, gui.REREAD_AFTER]               # (still closing: nothing new)
+    del held[1]                                                               # it let its slot go: read once more
+    assert tick() == [1, 3] and rereads == [0, gui.REREAD_AFTER, 0]
+    gui._closing.clear()
+    # the laptop: the homelab's sessions through the link, the closing one left out at once
+    gui.homelab_assistants = real[2]
+    gui._homelab.update(sessions=[{"slot": 1, "tab": "other", "row": 7, "run": "/h/7"}], at=time.time(), busy=False)
+    config.IS_SERVER, config.DEMO, gui.VIEW, config.REMOTE_APP = False, False, False, True
+    assert [s["row"] for s in gui.homelab_assistants()] == [7]
+    gui.closing_hide("/h/7")
+    assert gui.homelab_assistants() == []
+    gui._closing.clear()
+    # /api/assistants: the sessions, the queue, the running task, every session holding a slot (closing ones too)
+    gui.queue_info = lambda fresh=False, wait=True: {"rows": {}, "waited": wait}
+    gui.REMOTE = True
+    gui.closing_hide("/r/9")
+    got = gui.assistants_get()
+    assert [s["slot"] for s in got["sessions"]] == [1] and got["running"] == ["other-6", "other-9"]
+    assert got["queue"] == {"rows": {}, "waited": False} and "task" in got and "commit" in got   # never waits on Google for the queue
+    gui._closing.clear()
+finally:
+    gui.REMOTE = False
+    (assist.sessions, gui.reread_sheet, gui.homelab_assistants, gui.APP.seen_assistants, _homelab, gui.queue_info,
+     config.REMOTE_ASSIST) = real
+    config.IS_SERVER, config.DEMO, gui.VIEW, config.REMOTE_APP = real_flags
+    gui._homelab.clear()
+    gui._homelab.update(_homelab)
+
+# the queue for the laptop's frequent reads: an old view at once, a new one read behind it (the first is waited for)
+real_qv = review.queue_view
+try:
+    config.REMOTE_ASSIST = True
+    views, slow = [], threading.Event()
+
+    def view():
+        if views:
+            slow.wait(5)
+        views.append(1)
+        return {"rows": {}, "n": len(views)}
+    review.queue_view = view
+    gui._queue.update(at=0.0, data=None, busy=False)
+    assert gui.queue_info(wait=False) == {"rows": {}, "n": 1}                  # nothing yet: waited for
+    gui._queue["at"] -= gui.QUEUE_FOR + 1
+    assert gui.queue_info(wait=False) == {"rows": {}, "n": 1}                  # old: comes at once...
+    assert gui._queue["busy"] and gui.queue_info(wait=False) == {"rows": {}, "n": 1} and len(views) == 1  # (one read behind)
+    slow.set()
+    for _ in range(100):
+        if not gui._queue["busy"]:
+            break
+        time.sleep(0.02)
+    assert gui.queue_info(wait=False) == {"rows": {}, "n": 2} and len(views) == 2   # ...and the new one was read behind it
+    gui._queue["at"] -= gui.QUEUE_FOR + 1
+    assert gui.queue_info() == {"rows": {}, "n": 3}                            # the lists' own reads still wait
+finally:
+    review.queue_view = real_qv
+    gui._queue.update(at=0.0, data=None, busy=False)
+
 # ---- the GUI's Homelab assistants card: the review page's address, Pair this computer, the browser tool's screenshots
 real_flags = (gui.VIEW, config.DEMO, config.REMOTE_ASSIST, config.IS_SERVER)
 real_local = config.LOCAL
@@ -1227,9 +1354,11 @@ from nuauto import screen  # noqa: E402
 
 LAPTOP_SESSION = ("import json, os; open(os.path.join(os.environ[%r], %r), 'w').write('{}')" % (assist.STATE_ENV, assist.LAPTOP_FILE))
 DROP_SESSION = LAPTOP_SESSION.replace(repr(assist.LAPTOP_FILE), repr(assist.DROP_FILE))
+# the guard left it for the laptop by itself (assist.leave_for_laptop: laptop.json names the job site)
+SITE_SESSION = LAPTOP_SESSION.replace("'{}'", repr(json.dumps({"by": "NUauto", "site": "SmartRecruiters", "at": 1})))
 patched = {"screen.Screen": screen.Screen, "session": assist.session, "ask_line": assist.ask_line, "approved": assist.approved_submit,
            "outcome": remote.record_outcome, "discord": daily.discord, "page_url": review.page_url,
-           "open_other": sheet.open_other, "open_worksheet": sheet.open_worksheet}
+           "open_other": sheet.open_other, "open_worksheet": sheet.open_worksheet, "mark_on_laptop": sheet.mark_on_laptop}
 stopped, asked_line, outcomes, pings = [], [], [], []
 
 
@@ -1244,8 +1373,9 @@ class FakeScreen:
         stopped.append(1)
 
 
-def drive(session_code, server=True, answer="n", approved=False):
-    """One run_locked on a fresh row; the session is a tiny python that runs session_code in the run folder."""
+def drive(session_code, server=True, answer="n", approved=False, ws=None):
+    """One run_locked on a fresh row; the session is a tiny python that runs session_code in the run folder. ws: what
+    the sheet opens as (else touching it fails the test)."""
     stopped.clear(), asked_line.clear(), outcomes.clear(), pings.clear()
     screen.Screen = FakeScreen
     assist.session = lambda d, *a, **k: [sys.executable, "-c", session_code]
@@ -1254,7 +1384,8 @@ def drive(session_code, server=True, answer="n", approved=False):
     remote.record_outcome = lambda tab, rown, url, approved, answer: outcomes.append((tab, rown, url, approved, answer))
     daily.discord = lambda text: pings.append(text)
     review.page_url = lambda slot=None: "http://100.64.0.1:8766/"
-    sheet.open_other = sheet.open_worksheet = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the sheet is not touched"))
+    sheet.open_other = sheet.open_worksheet = (lambda *a, **k: ws) if ws is not None else \
+        (lambda *a, **k: (_ for _ in ()).throw(AssertionError("the sheet is not touched")))
     r_ = sheet.Row(5, "https://jobs.example.org/the-row", "LapCo", "Intern", "Approved", "", "")
     slot, lock = assist.take_slot({"row": 5, "tab": "other"})
     before = set(glob.glob(os.path.join(config.LOGS_DIR, "*assist_other_row5")))
@@ -1300,11 +1431,35 @@ try:
     time.sleep(1.1)
     drive(LAPTOP_SESSION, server=False, answer="n")
     assert len(asked_line) == 1 and outcomes == [] and pings == []
+    # (2026-12-16) the guard left it for the laptop by itself (a SmartRecruiters page): no question; the row is marked
+    # here (sheet.mark_on_laptop, with the reason), one ping says so; recorded as "laptop" (the queue keeps off it)
+    marks = []
+    sheet.mark_on_laptop = lambda ws, n, url, why="": marks.append((ws, n, url, why))
+    time.sleep(1.1)
+    run_dir = drive(SITE_SESSION, ws="WS")
+    assert asked_line == [] and outcomes == [("other", 5, "https://jobs.example.org/apply-page", False, "laptop")], (asked_line, outcomes)
+    assert marks == [("WS", 5, "https://jobs.example.org/the-row", "SmartRecruiters: captchas on every application")], marks
+    assert len(pings) == 1 and "SmartRecruiters" in pings[0] and "left it for the laptop" in pings[0], pings
+    log_text = open(os.path.join(run_dir, "actions.log")).read()
+    assert "left for the laptop by itself (SmartRecruiters" in log_text and "Marked in the sheet" in log_text, log_text
+    assert not os.path.exists(os.path.join(run_dir, assist.ATTENTION)) and stopped == [1]
+    # the sheet can't be marked: said so; the queue's record keeps it off the homelab all the same
+    sheet.mark_on_laptop = lambda *a, **k: (_ for _ in ()).throw(sheet.SheetError("Row 5 is Failed: nothing to mark."))
+    time.sleep(1.1)
+    run_dir = drive(SITE_SESSION, ws="WS")
+    assert outcomes[-1][-1] == "laptop" and asked_line == []
+    assert "Could not mark it in the sheet (SheetError)" in open(os.path.join(run_dir, "actions.log")).read()
+    # you chose "End: do it on the laptop" yourself (no site in laptop.json): marked by the review page already, not again
+    sheet.mark_on_laptop = lambda *a, **k: marks.append("again")
+    time.sleep(1.1)
+    drive(LAPTOP_SESSION)
+    assert "again" not in marks and pings == []
 finally:
     screen.Screen, assist.session, assist.ask_line, assist.approved_submit = (patched["screen.Screen"], patched["session"],
                                                                               patched["ask_line"], patched["approved"])
     remote.record_outcome, daily.discord, review.page_url = patched["outcome"], patched["discord"], patched["page_url"]
     sheet.open_other, sheet.open_worksheet = patched["open_other"], patched["open_worksheet"]
+    sheet.mark_on_laptop = patched["mark_on_laptop"]
     config.IS_SERVER = REAL_FLAGS[0]
 
 # a Still owed row (site: its NUworks side went out already): y clears the mark (sheet.mark_site_done) and nothing more:

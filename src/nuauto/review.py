@@ -33,6 +33,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime
@@ -272,23 +273,37 @@ def still_typed(s, snippet):
 ENDED = ("Did you press Submit", "left for the laptop", "Not submitted", "Ended on the review page")
 
 
-def end_session(s, wait=4.0):
+def end_session(s, wait=4.0, background=False):
     """/exit in its terminal: Claude Code's command menu can take the first Enter (it picks the command), so a pause
-    before Enter, and one more Enter if the session has not ended a few seconds later."""
+    before Enter, and one more Enter if the session has not ended a few seconds later. background (a tap on its screen):
+    returns once /exit is typed, and the Enter and the check go on behind (2026-12-16: End waited up to 5 s for them)."""
     t = target(s)
     r = _tmux("display-message", "-p", "-t", t, "#{pane_dead} #{pane_current_command}")
     dead, _, cmd = (r.stdout.strip() if r.returncode == 0 else "1 ").partition(" ")
     if dead == "1" or not cmd or cmd in SHELLS:
         raise ValueError(f"its terminal shows {cmd or 'nothing'} now, not the assistant: nothing was typed")
-    _tmux("send-keys", "-t", t, "-l", "--", "/exit")
-    time.sleep(0.7)
-    _tmux("send-keys", "-t", t, "Enter")
-    deadline = time.time() + wait
-    while time.time() < deadline:
-        time.sleep(0.5)
-        if any(m in terminal(s) for m in ENDED):
-            return
-    _tmux("send-keys", "-t", t, "Enter")  # (harmless if it ended meanwhile: "Did you press Submit?" just asks again)
+    r = _tmux("send-keys", "-t", t, "-l", "--", "/exit")
+    if r.returncode:
+        raise ValueError(f"tmux: {r.stderr.strip()[:200]}")
+
+    def enter():
+        time.sleep(0.7)
+        _tmux("send-keys", "-t", t, "Enter")
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            time.sleep(0.5)
+            if any(m in terminal(s) for m in ENDED):
+                return
+        _tmux("send-keys", "-t", t, "Enter")  # (harmless if it ended meanwhile: "Did you press Submit?" just asks again)
+    if not background:
+        return enter()
+
+    def behind():
+        try:
+            enter()
+        except (OSError, subprocess.TimeoutExpired):  # (the session's screen still shows it running: End again there)
+            pass
+    threading.Thread(target=behind, daemon=True).start()
 
 
 def terminal(s):
@@ -388,7 +403,7 @@ def drop_and_end(s, why, by):
     assist.write_private(os.path.join(s["run"], assist.DROP_FILE), {"by": by, "why": why, "at": time.time()})
     assist.log(s["run"], f"REVIEW PAGE: dropped ({why}) and ended the session (by {by})")
     try:
-        end_session(s)
+        end_session(s, background=True)
     except ValueError:  # its terminal shows a shell: the assistant had ended already
         pass
     return {"message": f"Dropped: {st_company(s)} is marked Failed ({sheet.DROP_REASONS[why]}).", "closing": True}
@@ -403,7 +418,7 @@ def end_with(s, answer, by):
     path = os.path.join(s["run"], assist.END_FILE)
     assist.write_private(path, {"answer": answer, "by": by, "at": time.time()})
     try:
-        end_session(s)
+        end_session(s, background=True)
     except (ValueError, OSError, subprocess.TimeoutExpired):  # not typed (the run is over, no tmux): it asks as before
         os.remove(path)
         raise
@@ -557,7 +572,7 @@ def act(s, body, by):
         if do == "exit":
             if word == "prompt":
                 return {"message": busy}
-            end_session(s)
+            end_session(s, background=True)
             assist.log(s["run"], f"REVIEW PAGE ended the session (by {by})")
             return {"message": "Ending the session."}
         if do in ("end_yes", "end_no") and kind == "finish":  # (it had just ended by itself: the end question's answer)
@@ -570,8 +585,8 @@ def act(s, body, by):
             return end_with(s, "y" if do == "end_yes" else "n", by)
         if do == "laptop" and word != "prompt" and kind != "finish":  # End: do it on the laptop
             message = mark_laptop(s, by)
-            end_session(s)
-            return {"message": message}
+            end_session(s, background=True)
+            return {"message": message, "closing": True}  # (no "Did it go through?" after: LAPTOP_FILE)
         if do == "drop" and word != "prompt" and kind not in ("finish", "answered"):  # End: drop it (closed, a duplicate...)
             return drop_and_end(s, str(body.get("why") or ""), by)
         if do == "free" and word != "prompt" and kind not in ("finish", "answered"):  # End: requires free-response
@@ -579,7 +594,7 @@ def act(s, body, by):
                 return {"message": "Not ended: you approved a Submit in this session. End it and say whether it went through."}
             message = mark_free(s, by)
             try:
-                end_session(s)
+                end_session(s, background=True)
             except ValueError:  # its terminal shows a shell: the assistant had ended already
                 pass
             return {"message": message, "closing": True}
@@ -611,12 +626,12 @@ def act(s, body, by):
 GROUPS = (("running", "Working on it now", ""), ("next", "Starts next by itself", ""),
           ("ready", "Ready: start it yourself", ""), ("wait", "Waiting", "a slot, its job site or the weekly cap"),
           ("check", "Check first", "a Submit was approved and nobody said whether it went through"),
-          ("laptop", "Do it on the laptop", "the homelab's browser was refused there"))
+          ("laptop", "Do it on the laptop", "the homelab's browser was refused there, or a SmartRecruiters job (captchas)"))
 
 
 def queue_state(c, inputs, by_itself, here, tabs):
     """(group, what to say, whether you can start it now) for one queue row: judged on its own (a free slot, its job site
-    free, the caps, its records, the laptop mark), not behind the rows ahead of it."""
+    free, the caps, its records, the laptop mark or a job site left to the laptop), not behind the rows ahead of it."""
     from nuauto import remote
     key = (c["tab"], c["row"])
     why = remote.can_start(c, inputs)
@@ -631,7 +646,7 @@ def queue_state(c, inputs, by_itself, here, tabs):
         return "ready", ("had a session already: start it yourself" if first and first.startswith("had a session")
                          else "by hand on NUworks: start it yourself" if first == remote.HAND_WHY
                          else "company site still owed: start it yourself" if first == remote.SITE_WHY else "ready to start"), True
-    return ("laptop" if why == remote.LAPTOP_WHY else "check" if why == remote.OUTCOME_UNKNOWN else "wait"), why, False
+    return ("laptop" if remote.laptop_why(why) else "check" if why == remote.OUTCOME_UNKNOWN else "wait"), why, False
 
 
 def queue_view():
