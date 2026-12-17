@@ -84,6 +84,9 @@ async function main(): Promise<void> {
   const base = normBase(params.get('base') || '') || normBase(import.meta.env.VITE_NUAUTO_BASE || '') ||
     normBase((await store.get(BASE)) || '') || ''
   const app = new App(glasses, new Api(base, null), store)
+  if (base === normBase(import.meta.env.VITE_NUAUTO_BASE || '')) {
+    app.alias = normBase(import.meta.env.VITE_NUAUTO_ALIAS || '') || ''
+  }
   app.onChange = (v) => phone.view(v)
   app.log = report
   phone.bind(app, store)

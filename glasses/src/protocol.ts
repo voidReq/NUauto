@@ -50,4 +50,5 @@ export type ActResult = {
   done?: string // a job decided: its card leaves the deck
   go?: string
   back?: boolean
+  token?: string // (do: 'widget') the Dashboard widget's token
 }

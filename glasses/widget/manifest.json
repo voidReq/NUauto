@@ -1,0 +1,29 @@
+{
+  "layout": "layout.json",
+  "config": {
+    "token": {"type": "string", "source": {"localStorage": "nuauto.widget"}, "required": true}
+  },
+  "interval": {"seconds": 60},
+  "data": {
+    "interval": 60,
+    "endpoint": "https://homelab.example/api/glasses/widget",
+    "request": {
+      "method": "POST",
+      "url": "https://homelab.example/api/glasses/widget",
+      "body": {"token": {"from": "config.token"}}
+    },
+    "responseMap": {"head": "$.head", "main": "$.main", "list": "$.list", "foot": "$.foot", "side": "$.side"}
+  },
+  "defaultData": {
+    "config": {"token": "open-nuauto-once"},
+    "response": {"head": "NUauto", "main": "Loading...", "list": " ", "foot": " ", "side": " "}
+  },
+  "bindings": {
+    "head": {"from": "data.head"},
+    "main": {"from": "data.main"},
+    "list": {"from": "data.list"},
+    "foot": {"from": "data.foot"},
+    "side": {"from": "data.side"}
+  },
+  "notify": {"interval": 60, "endpoint": "https://homelab.example/api/glasses/notify"}
+}

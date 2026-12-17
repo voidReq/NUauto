@@ -256,6 +256,19 @@ THE GLASSES (glasses.py, glasses/ (the Even Hub app); gui.py's /api/glasses/* in
   glasses/src/app.ts pick, choose | glasses/tests/app.test.ts
 - An action is sent once and never retried by the app: after a timeout it reads the screen again to show what happened
   | glasses/src/app.ts send, actFailed | glasses/tests/app.test.ts
+- Start an assistant from the glasses: only a queue row Start now would take, after a Yes, through the page's own Start
+  now (a free slot, its job site free, the caps, its records, the laptop mark); never an Apply run | glasses.start_row,
+  start_act; gui.remote_assist_start; review.start_now | test_glasses
+- The Dashboard widget's token reads the widget's text and nothing else: one per glasses device, made from its key's
+  hash with the homelab's secret (never the key; the key is no token), void once the device is unpaired; only
+  /api/glasses/widget takes it; a bad token gets "Not linked" and nothing more | review.widget_token, widget_device;
+  glasses.widget; gui.Handler._glasses_post | test_glasses
+- Notifications: only for Even's recipient id that a widget request brought with a good token (kept with the device,
+  dropped with it); only what waits on you (the company and what it wants), nothing to act on | review.note_recipient,
+  recipient_device; glasses.notify, events | test_glasses
+- Tailscale HTTPS: the glasses' routes (only) also take the homelab's own Tailscale name as Host (port 443 or none);
+  `tailscale serve` reaches nuauto-web on 127.0.0.1, where nothing but the glasses' routes answers | glasses.host_ok,
+  https_host; gui.Handler._host_ok, TailscaleHandler, serve_tailscale_https | test_glasses
 - Voice answers (docs/GLASSES.md, VOICE) go only into an assistant session waiting for your answer or working, as the
   page's Reply (review.act "reply"): never into an Apply run's questions or the answer bank, never while a Submit or its
   terminal asks | glasses.TALK_STATES, session, session_act (op reply) | test_glasses

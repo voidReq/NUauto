@@ -30,7 +30,8 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 STATE = tempfile.mkdtemp(prefix="nuauto-test-glasses-ui-")
 SHOTS = os.environ.get("NUAUTO_GLASSES_SHOTS")
 DIST = os.path.join(STATE, "dist")
-subprocess.run(["npx", "vite", "build", "--outDir", DIST, "--emptyOutDir", "--logLevel", "error"], cwd=APP, check=True,
+subprocess.run(["npx", "vite", "build", "--outDir", DIST, "--emptyOutDir", "--logLevel", "error",
+                "--bypass-lock"], cwd=APP, check=True,  # (test_glasses_js builds too, into its own folder)
                timeout=300)
 
 

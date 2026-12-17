@@ -88,13 +88,15 @@ Company-site agent
 Homelab
   remote.py       the assistant's queue (candidates, plan, auto, start), claims (claim, claimed, claim_on_homelab), the
                   NUworks turn (nuworks_turn, take_turn, give_turn), record_outcome().
-  review.py       pairing devices (make_pairing, pair, device, unpair) and the assistant sessions' screens (session, act,
-                  end_session, answer_approval, queue_view, start_now).
+  review.py       pairing devices (make_pairing, pair, device, unpair; the glasses' widget_token, note_recipient) and the
+                  assistant sessions' screens (session, act, end_session, answer_approval, queue_view, start_now).
   screen.py       a virtual screen per assistant slot (Xvfb, x11vnc, websockify + noVNC), a view of it, screenshot().
   link.py         the laptop app's link to the homelab's page, as a paired device: pair(), call(), forget().
   glasses.py      the glasses app's side on the homelab's page: screen() builds every screen (home, review, job, waiting,
-                  session, submit, drop, reply, run), act() / session_act() through the page's own functions, pair(),
-                  voice_clip() (keeps what Whisper heard, by id); the CLI (`nuauto glasses pair | build | dev | sim | voice`).
+                  session, submit, drop, reply, start, run), act() / session_act() / start_act() through the page's own
+                  functions, pair(), voice_clip() (keeps what Whisper heard, by id), widget() and notify() (the Even
+                  app's Dashboard widget and notification poll), host_ok() (Tailscale HTTPS); the CLI (`nuauto glasses
+                  pair | build | dev | sim | voice`; build writes the widget for the homelab's HTTPS address).
   voice.py        voice answers from the glasses: Worker (a `nuauto glasses voice worker` process running faster-whisper,
                   warmed, idle-stopped, restarted when stuck), transcribe(), rate_of(), setup() / fetch() (install, model).
 Window and setup
@@ -223,7 +225,8 @@ REPO LAYOUT (what is not a module)
   prompts/ (TRIAGE_, SCORE_, CATEGORY_PROMPT.md; INTERN_TRIAGE_, INTERN_SCORE_PROMPT.md; ASSIST_PROMPT.md)
   docs/ (DEPLOY, PIPELINE, GUI, REMOTE, GLASSES, ASSIST, ARCHITECTURE, SAFETY; STATUS is gitignored)
   glasses/ (the Even Hub app for the G2 glasses: package.json + lock, app.template.json, index.html (its phone page),
-  src/ (main, app, layout, input, glasses, fake, api, store, phone, protocol), tests/ (vitest); docs/GLASSES.md)
+  src/ (main, app, layout, input, glasses, fake, api, store, phone, protocol), tests/ (vitest), widget/ (the Dashboard
+  widget: layout, manifest with example addresses, fixture); docs/GLASSES.md)
   deploy/systemd/ (homelab units: daily, weekly, intern, deploy, assist timers + services; web service)
   packaging/ (the packaged app: nuauto.spec, build.sh, distros.sh, entry.py, AppRun, desktop file, icons, smoke.py)
   .github/workflows/ (tests.yml: `nuauto test` on Ubuntu + macOS, on PRs and main; release.yml: AppImages + DMGs, built on
@@ -271,11 +274,14 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_glasses   the glasses routes on the demo homelab: auth (Bearer only, kinds, Host, CORS, limits), every screen within
                  the glasses' limits, Review approve / undo, sessions (the hold, stale ids, End, drop), an Apply run's
                  question, Stop / Force stop, the try limit; voice: who is offered it, the clip route's checks, the
-                 answer screen, Send only on its own session
+                 answer screen, Send only on its own session; Start an assistant (the queue, refusals; its taps in
+                 process); the widget (its token, its text, the layout's boxes) and notifications (the recipient id,
+                 one at a time); Tailscale HTTPS (the 127.0.0.1 listener, the Host)
   test_voice     voice.py: the pinned package, clip checks, rate_of, the worker process (kept, restarted when it errs,
                  crashes or hangs, idle stop, no words in its log; faster-whisper itself is not needed)
   test_glasses_js    the glasses app's typecheck and vitest (glasses/tests: gestures, layout and pages, the app's state
-                 machine); skipped without glasses/node_modules (CI installs them)
+                 machine, the widget's token); the widget in a build (and Even's packer, where installed); skipped without
+                 glasses/node_modules (CI installs them)
   test_glasses_ui    the built glasses app in headless Firefox (fake glasses) against the demo homelab: pair, approve and
                  undo a card, a Submit read and held, the phone's buttons, a voice answer held and sent (the demo's)
   test_homelab_app   the page as the homelab serves it (demo --remote)       test_homelab_settings   its Settings keys

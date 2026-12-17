@@ -115,6 +115,7 @@ NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
   itself, its hours, the free slots and the NUworks applications left.
 - A row that has had a session (started by the queue or by you) never starts again by itself (local/assist_auto.json):
   if it ended without "Applied", it waits for you: Start now on its row in Apply, or `nuauto assist start other 12`.
+  The glasses have the same Start now: Home > Start an assistant (docs/GLASSES.md, START AN ASSISTANT).
 - Not applying (closed, a duplicate, a bad location): Drop (pick the reason). The row becomes Failed with "Dropped
   <date>: <reason>" in Notes (sheet.drop), so it leaves the queue; never while a session or a laptop claim is on it.
 - One session per job site (assist.site_key): the host, but each company on a board companies share by path is its own
@@ -226,7 +227,10 @@ HOW THE PAGE IS KEPT YOURS (gui.Handler in REMOTE mode; docs/SAFETY.md)
   form). Discord links carry no power by themselves.
 - The glasses' routes (/api/glasses/*, docs/GLASSES.md): a glasses device's key (Authorization: Bearer) instead of the
   cookie, good only there; X-NUauto: 1 and JSON still, no Origin check (the app's page lives at Even's origin), CORS for
-  those routes only (docs/SAFETY.md, THE GLASSES).
+  those routes only (docs/SAFETY.md, THE GLASSES). The Even app's own widget and notification requests: the widget's
+  read-only token, Even's recipient id. With `tailscale serve --bg 8766` (yours to run), nuauto-web also listens on
+  127.0.0.1:8766 for the glasses' routes only, through HTTPS for the homelab's Tailscale name (docs/GLASSES.md, WIDGET
+  AND NOTIFICATIONS).
 - Secrets never reach it, as on the laptop (tokens, cookies, the webhook, passwords). It does show what the laptop's
   page shows: your sheet, job data, saved answers, run logs and screenshots, settings: to your paired devices only.
 
