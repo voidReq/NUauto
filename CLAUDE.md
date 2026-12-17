@@ -297,6 +297,7 @@ nuauto onboard homelab-check <ssh name> [<folder>]      # what that homelab has,
 nuauto onboard homelab-deploy on|off [<fork address>]   # turn deploy_from_git on/off there
 nuauto link pair | status | forget                      # the laptop app's link to the homelab's page (docs/REMOTE.md)
 nuauto glasses pair [<name>] | build | dev | sim [--demo]   # the G2 glasses app: a pairing code, build + Even's upload commands, Scan QR, simulator (docs/GLASSES.md)
+nuauto glasses voice setup [--here] | test <wav>         # voice answers: Whisper on the homelab (setup once), try a recording; dev/sim --demo --voice: real Whisper in the demo
 nuauto assist queue | start <nuworks|other> <row> [--again]   # (homelab) the assistant's queue / start one row's session in tmux
 nuauto assist nuworks <row> | sessions | auto           # a by-hand NUworks row / (homelab) running sessions / the timer's auto-start
 nuauto assist other [<row>]                      # same agent for the sheet's Other jobs tab (no NUworks step after)

@@ -55,7 +55,8 @@ async function main(): Promise<void> {
     const keys: Record<string, Press> = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'tap', Backspace: 'double', Escape: 'double' }
     el?.addEventListener('keydown', (e) => {
       if (e.repeat) return
-      if (e.key === 'h') g.press('hold')
+      if (e.key === 's') g.speak(1.5) // (talking, while the microphone is on: h held, or after "Answer by voice")
+      else if (e.key === 'h') g.press('hold')
       else if (keys[e.key]) g.press(keys[e.key])
       else return
       e.preventDefault()
@@ -95,8 +96,10 @@ async function main(): Promise<void> {
     app.status(s)
     phone.glassesStatus(s)
   })
+  glasses.onAudio((pcm) => app.audio(pcm))
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void app.refresh()
+    if (document.hidden) app.hidden()
+    else void app.refresh()
   })
   window.addEventListener('online', () => void app.refresh())
   ;(window as unknown as { __app: App }).__app = app

@@ -256,6 +256,25 @@ THE GLASSES (glasses.py, glasses/ (the Even Hub app); gui.py's /api/glasses/* in
   glasses/src/app.ts pick, choose | glasses/tests/app.test.ts
 - An action is sent once and never retried by the app: after a timeout it reads the screen again to show what happened
   | glasses/src/app.ts send, actFailed | glasses/tests/app.test.ts
+- Voice answers (docs/GLASSES.md, VOICE) go only into an assistant session waiting for your answer or working, as the
+  page's Reply (review.act "reply"): never into an Apply run's questions or the answer bank, never while a Submit or its
+  terminal asks | glasses.TALK_STATES, session, session_act (op reply) | test_glasses
+- What is sent is only what you read first: the glasses send a clip id; the text is the homelab's own, kept in memory for
+  that device and that session only, for CLIP_KEEP_S; a clip used on another session or device, or gone, sends nothing;
+  only a tap on Send sends, never the hold or the let-go | glasses.keep_clip, _clip, reply, session_act | test_glasses,
+  glasses/tests/app.test.ts
+- /api/glasses/voice: the same key, Host and X-NUauto checks, raw PCM only (application/octet-stream), its body capped at
+  VOICE_MAX_BODY (60 s); 0.4 to 60 s a clip | gui.Handler._glasses_post, glasses.voice_clip, voice.transcribe |
+  test_glasses, test_voice
+- The sound is never saved: transcribed in memory by a worker process of its own (nuauto-web never loads the model; a
+  stuck or crashed worker is killed, the next clip starts a new one); logs/voice.log has sizes and times, never words |
+  voice.Worker, voice.worker, voice.log | test_voice
+- The glasses' microphone is on only while you talk: off at the let-go (or the tap), a cancel, Even's menu, the glasses
+  away, the app hidden, 60 s, or no sound by 2x MIC_WAIT_MS; sound at any other time turns it off | glasses/src/app.ts
+  startTalk, stopTalk, endTalk, dropTalk, audio | glasses/tests/app.test.ts
+- Setup installs one pinned package (voice.PACKAGE, also pyproject's "voice" extra) from releases at least a week old, and
+  the model only from its own command; the worker never downloads (local_files_only) | voice.installer, setup, fetch,
+  worker | test_voice
 
 MARK-DONE PAGE (web.py)
 - Every link HMAC-SHA256 signed for one action + row + job | web._sig, web.link, web.Handler._params (hmac.compare_digest) | test_web

@@ -1,7 +1,7 @@
 // The app against a stub homelab, on FakeGlasses (no page: their state() says what the firmware would show).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Api } from '../src/api'
-import { App, HOLD_GIVE_UP_MS, HOLD_MS, PING_S, QUIET_MS, UNDO_MS } from '../src/app'
+import { App, HOLD_GIVE_UP_MS, HOLD_MS, joinPcm, MIC_WAIT_MS, peakDb, PING_S, QUIET_MS, TALK_MAX_MS, UNDO_MS } from '../src/app'
 import { FakeGlasses } from '../src/fake'
 import { GestureFilter } from '../src/input'
 import { MENU_HOME, MENU_WAITING } from '../src/layout'
@@ -16,6 +16,16 @@ class MemStore implements Store {
 
 type Reply = { status?: number; body: unknown } | 'offline' | 'hang'
 
+const K2 = 'bbbbbbbbbbbbbbbb' // a session that waits for your answer (voice)
+const S2 = `session/2/${K2}`
+const replyScreen = (clip: string, said: string) => scr(`reply/2/${K2}/${clip}`, {
+  title: 'Beta: your answer', poll: 10, text: `YOU SAID:\n${said}\n\nTap: Send it to the assistant.`,
+  talk: { slot: 2, key: K2, clip }, actions: [
+    { label: 'Send it', act: { do: 'session', op: 'reply', slot: 2, key: K2, clip } },
+    { label: 'Say it again', voice: { slot: 2, key: K2 } },
+    { label: 'Add more', voice: { slot: 2, key: K2, clip } },
+    { label: 'Cancel: send nothing', local: 'back' }] })
+
 const LONG = Array.from({ length: 40 }, (_, i) => `Guess ${i + 1}: answered "maybe" to a question about the job.`).join('\n')
 
 function scr(id: string, s: Partial<Screen>): Screen {
@@ -26,6 +36,8 @@ function scr(id: string, s: Partial<Screen>): Screen {
 class Homelab {
   posts: Act[] = []
   postCalls = 0 // every POST that reached the "network", answered or not
+  clips: { query: Record<string, string>; bytes: number; type: string }[] = [] // voice clips, answered or not
+  clipGo = [`reply/2/${K2}/cccccccccccc`, `reply/2/${K2}/dddddddddddd`] // what the next clips go to
   gets: string[] = []
   next: Reply[] = [] // the next replies, before anything else
   attention: Screen['attention'] = null
@@ -52,14 +64,27 @@ class Homelab {
       text: `IT WILL: click Submit\nON: acme.example/apply\n\n${LONG}\n\nRead to here? Now hold the ring.`,
       read_to_end: true, hold: { label: 'approve the submit', act: { do: 'session', op: 'approve', slot: 1,
         key: 'abcdef0123456789', id: 'q1' } }, actions: [{ label: 'Back', local: 'back' }] }),
+    [S2]: scr(S2, { title: 'Beta: answer it', poll: 4, talk: { slot: 2, key: K2 },
+      text: 'Beta Corp\nIt needs your answer: hold the ring and talk, let go when done.\n\nYour earliest start date?',
+      actions: [{ label: 'Answer by voice', voice: { slot: 2, key: K2 } },
+        { label: 'End: not submitted', act: { do: 'session', op: 'end_no', slot: 2, key: K2 }, confirm: 'End it?' },
+        { label: 'Back', local: 'back' }] }),
+    [`reply/2/${K2}/cccccccccccc`]: replyScreen('cccccccccccc', 'January sixth.'),
+    [`reply/2/${K2}/dddddddddddd`]: replyScreen('dddddddddddd', 'January sixth, and no sponsorship.'),
   }
 
   fetch = async (url: string, init: RequestInit): Promise<Response> => {
     const u = new URL(url)
     const headers = (init.headers ?? {}) as Record<string, string>
-    const body = init.body ? JSON.parse(String(init.body)) : undefined
+    const raw = init.body instanceof ArrayBuffer
+    const body = init.body && !raw ? JSON.parse(String(init.body)) : undefined
     if (init.method === 'POST') this.postCalls++
-    const r = this.next.length ? this.next.shift()! : this.reply(init.method ?? 'GET', u, body, headers)
+    if (raw) {
+      this.clips.push({ query: Object.fromEntries(u.searchParams), bytes: (init.body as ArrayBuffer).byteLength,
+        type: headers['Content-Type'] })
+    }
+    const r = this.next.length ? this.next.shift()!
+      : raw ? { body: { go: this.clipGo.shift() } } : this.reply(init.method ?? 'GET', u, body, headers)
     if (r === 'offline') throw new TypeError('Failed to fetch')
     if (r === 'hang') {
       return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
@@ -91,6 +116,7 @@ class Homelab {
     if (b.do === 'session' && b.op === 'approve') {
       return b.held ? { body: { toast: 'Approved.', back: true } } : { status: 409, body: { error: 'Approving takes a hold.' } }
     }
+    if (b.do === 'session' && b.op === 'reply') return { body: { toast: 'Sent to the assistant.', back: true } }
     if (b.do === 'session') return { body: { toast: 'Ended.', back: true } }
     return { status: 409, body: { error: 'Unknown action.' } }
   }
@@ -127,6 +153,7 @@ async function boot(paired = true) {
   const filter = new GestureFilter((g) => app.gesture(g))
   glasses.onGesture((g) => filter.push(g, glasses.page?.body.kind === 'list'))
   glasses.onStatus((s) => app.status(s))
+  glasses.onAudio((pcm) => app.audio(pcm))
   await app.start()
   await settle()
 }
@@ -504,5 +531,238 @@ describe('reading and drawing', () => {
     await settle()
     expect(lab.gets.length).toBe(n + 1)
     expect(state().calls.at(-1)).toBe('rebuild')
+  })
+})
+
+describe('voice answers', () => {
+  beforeEach(async () => {
+    await boot()
+    app.open(S2)
+    await settle()
+  })
+  const talk = async (seconds: number) => {
+    glasses.speak(seconds)
+    await settle()
+  }
+
+  it('hold and talk, let go: the clip goes, what it heard shows, and only Send sends it', async () => {
+    expect(state().text).toContain('hold the ring and talk')
+    expect(app.view().talk).toBe(true)
+    await press('hold')
+    expect(glasses.micOpen).toBe(true)
+    expect(state().text).toContain('microphone on')
+    await talk(2)
+    expect(state().text).toContain('Listening: talk now')
+    expect(state().text).toContain('Let go of the ring')
+    expect(state().head).toMatch(/^Listening 0:0\d \|+$/)
+    expect(app.view().talking).toBe(true)
+    await press('release')
+    await settle()
+    expect(glasses.micOpen).toBe(false)
+    expect(lab.clips).toHaveLength(1)
+    expect(lab.clips[0]).toMatchObject({ bytes: 2 * 16000 * 2, type: 'application/octet-stream', query: { slot: '2', key: K2 } })
+    expect(lab.clips[0].query.rate).toBeUndefined() // (all at once here: too quick to time)
+    expect(app.top.id).toBe(`reply/2/${K2}/cccccccccccc`)
+    expect(state().text).toContain('January sixth.')
+    expect(lab.posts.filter((p) => p.op === 'reply')).toHaveLength(0) // (nothing sent yet)
+    await press('tap')
+    await choose('Send it')
+    expect(lab.posts.at(-1)).toMatchObject({ do: 'session', op: 'reply', slot: 2, key: K2, clip: 'cccccccccccc' })
+    expect(state().head).toBe('Sent to the assistant.')
+    expect(app.top.id).toBe(S2)
+  })
+
+  it('"Answer by voice" talks until a tap; the clip is timed when the sound comes over time', async () => {
+    await press('tap')
+    await choose('Answer by voice')
+    expect(glasses.micOpen).toBe(true)
+    for (let i = 0; i < 20; i++) { // 2 s of 100 ms frames, as they come from the glasses
+      glasses.sound(joinPcm([new Uint8Array(3200).fill(40)], 3200))
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(state().text).toContain('Tap when you are done')
+    await press('tap')
+    await settle()
+    expect(lab.clips).toHaveLength(1)
+    expect(Number(lab.clips[0].query.rate)).toBeGreaterThan(15000)
+    expect(Number(lab.clips[0].query.rate)).toBeLessThan(17500)
+    expect(app.top.id).toBe(`reply/2/${K2}/cccccccccccc`)
+  })
+
+  it('a tap right after "Answer by voice" (its own touch, reported twice) does not stop it', async () => {
+    await press('tap')
+    await choose('Answer by voice')
+    glasses.press('tap') // (within the guard: choose() already waited 400 ms)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(app.view().talking).toBe(true)
+  })
+
+  it('a double tap cancels: the microphone off, nothing sent', async () => {
+    await press('hold')
+    await talk(1)
+    await press('double')
+    expect(glasses.micOpen).toBe(false)
+    expect(state().head).toBe('Cancelled: nothing sent.')
+    await press('release') // (the hold's own end, after the cancel: nothing)
+    expect(lab.clips).toHaveLength(0)
+    expect(app.top.id).toBe(S2)
+  })
+
+  it('too short, or no sound: nothing sent', async () => {
+    await press('hold')
+    await talk(0.2)
+    await press('release')
+    expect(state().head).toBe('Too short: hold the ring, then talk.')
+    await press('hold', 'release')
+    expect(state().head).toBe('Nothing heard: hold the ring, then talk.')
+    expect(lab.clips).toHaveLength(0)
+    expect(glasses.micOpen).toBe(false)
+  })
+
+  it('the microphone refuses to turn on: it says so', async () => {
+    glasses.micWorks = false
+    await press('hold')
+    expect(state().text).toContain('microphone permission')
+    expect(app.view().talking).toBe(false)
+  })
+
+  it('no sound from the microphone: it says so, then gives up and turns it off', async () => {
+    await press('hold')
+    await vi.advanceTimersByTimeAsync(MIC_WAIT_MS)
+    expect(state().text).toContain('No sound from the glasses')
+    await vi.advanceTimersByTimeAsync(MIC_WAIT_MS)
+    expect(state().head).toBe("The glasses' microphone sent no sound: nothing sent.")
+    expect(glasses.micOpen).toBe(false)
+  })
+
+  it('a lost "let go": it stops by itself at the longest answer, and sends', async () => {
+    await press('hold')
+    await talk(3)
+    await vi.advanceTimersByTimeAsync(TALK_MAX_MS)
+    await settle()
+    expect(lab.clips).toHaveLength(1)
+    expect(glasses.micOpen).toBe(false)
+    expect(app.top.id).toBe(`reply/2/${K2}/cccccccccccc`)
+  })
+
+  it('no reads while you talk (nothing redraws under you)', async () => {
+    await press('hold')
+    await talk(1)
+    const n = lab.gets.length
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(lab.gets.length).toBe(n)
+    expect(app.view().talking).toBe(true)
+  })
+
+  it("the homelab out of reach: the recording is kept, and sent again on a tap", async () => {
+    lab.next.push('offline')
+    await press('hold')
+    await talk(1)
+    await press('release')
+    await settle()
+    expect(state().items).toEqual(['Send the recording again', 'Throw it away'])
+    await choose('Send the recording again')
+    await settle()
+    expect(lab.clips).toHaveLength(2)
+    expect(lab.clips[1].bytes).toBe(lab.clips[0].bytes)
+    expect(app.top.id).toBe(`reply/2/${K2}/cccccccccccc`)
+  })
+
+  it('while the homelab writes it down, the glasses say so; no answer in time: kept to send again', async () => {
+    lab.next.push('hang')
+    await press('hold')
+    await talk(2)
+    await press('release')
+    expect(state().text).toContain('Got it (2 s).')
+    expect(state().text).toContain('Writing down what you said')
+    expect(state().head).toBe('Writing it down...')
+    await press('tap', 'double') // (nothing while it is sent)
+    expect(state().text).toContain('Writing down what you said')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(state().items).toEqual(['Send the recording again', 'Throw it away'])
+    await choose('Throw it away')
+    expect(app.top.id).toBe(S2)
+    expect(lab.clips).toHaveLength(1)
+  })
+
+  it("the homelab's refusal shows (e.g. it heard nothing)", async () => {
+    lab.next.push({ status: 409, body: { error: 'Heard nothing: hold the ring and talk again.' } })
+    await press('hold')
+    await talk(1)
+    await press('release')
+    await settle()
+    expect(state().head).toBe('Heard nothing: hold the ring and talk again.')
+    expect(app.top.id).toBe(S2)
+  })
+
+  it('Say it again replaces the answer shown (Send then goes back to the session); Add more sends the one it adds to',
+    async () => {
+      await press('hold')
+      await talk(1)
+      await press('release')
+      await settle()
+      await press('tap')
+      await choose('Add more')
+      await vi.advanceTimersByTimeAsync(1000)
+      await talk(1)
+      await press('tap')
+      await settle()
+      expect(lab.clips[1].query.clip).toBe('cccccccccccc')
+      expect(app.top.id).toBe(`reply/2/${K2}/dddddddddddd`)
+      expect(app.stack.map((f) => f.id)).toEqual(['home', S2, `reply/2/${K2}/dddddddddddd`])
+      await press('tap')
+      await choose('Send it')
+      expect(app.top.id).toBe(S2)
+    })
+
+  it("a hold on the answer shown adds to it", async () => {
+    lab.clipGo = [`reply/2/${K2}/cccccccccccc`, `reply/2/${K2}/dddddddddddd`]
+    await press('hold')
+    await talk(1)
+    await press('release')
+    await settle()
+    await press('hold')
+    await talk(1)
+    await press('release')
+    await settle()
+    expect(lab.clips[1].query.clip).toBe('cccccccccccc')
+  })
+
+  it("Even's menu, the glasses going away or the phone hiding the app: talking stops, nothing sent", async () => {
+    await press('hold')
+    await talk(1)
+    glasses.layer(true)
+    await settle()
+    expect(glasses.micOpen).toBe(false)
+    glasses.layer(false)
+    await press('hold')
+    await talk(1)
+    glasses.status({ wearing: false })
+    await settle()
+    expect(glasses.micOpen).toBe(false)
+    glasses.status({ wearing: true })
+    await settle()
+    await press('hold')
+    await talk(1)
+    app.hidden()
+    expect(glasses.micOpen).toBe(false)
+    expect(state().head).toBe('NUauto went to the background: nothing sent.')
+    expect(lab.clips).toHaveLength(0)
+  })
+
+  it('sound while nobody talks turns the microphone off', async () => {
+    glasses.micOpen = true // (left on somehow)
+    glasses.sound(new Uint8Array(320))
+    await settle()
+    expect(glasses.micCalls.at(-1)).toBe(false)
+    expect(glasses.micOpen).toBe(false)
+  })
+
+  it('the level meter: a frame\'s peak in dB', () => {
+    const b = new Uint8Array(4)
+    new DataView(b.buffer).setInt16(2, -16384, true)
+    expect(Math.round(peakDb(b))).toBe(-6)
+    expect(peakDb(new Uint8Array(4))).toBe(-100)
+    expect(joinPcm([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])], 5)).toEqual(new Uint8Array([1, 2, 3, 4]))
   })
 })

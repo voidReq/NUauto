@@ -10,7 +10,13 @@
       "name": "network",
       "desc": "Talks to NUauto on your own homelab (over Tailscale) for your job lists and its assistant's questions.",
       "whitelist": []
+    },
+    {
+      "name": "g2-microphone",
+      "desc": "Hear your spoken answer to NUauto's assistant while you hold the ring (or after Answer by voice). NUauto on your own homelab writes it down; you read it before anything is sent."
     }
   ],
-  "supported_languages": ["en"]
+  "supported_languages": [
+    "en"
+  ]
 }

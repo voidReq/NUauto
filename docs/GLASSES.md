@@ -1,7 +1,8 @@
 GLASSES: NUauto on Even Realities G2 glasses, with the R1 ring
 (Keep this current when you change it. Code: glasses.py (every screen and action; the CLI), gui.py's /api/glasses/*
-routes (REMOTE only), review.py (glasses devices and codes), glasses/ (the app: TypeScript, Vite, Even's SDK). Tests:
-test_glasses, test_glasses_js, test_glasses_ui. Rules with their code and tests: docs/SAFETY.md, THE GLASSES.)
+routes (REMOTE only), review.py (glasses devices and codes), voice.py (voice answers: Whisper), glasses/ (the app:
+TypeScript, Vite, Even's SDK). Tests: test_glasses, test_voice, test_glasses_js, test_glasses_ui. Rules with their code
+and tests: docs/SAFETY.md, THE GLASSES.)
 
 WHAT IT IS (2026-12-17, my request: "handle job applications from my glasses")
 - An Even Hub app: a web page the Even Realities app runs on the phone (Android here), drawing on the G2 through Even's
@@ -12,9 +13,10 @@ WHAT IT IS (2026-12-17, my request: "handle job applications from my glasses")
   stay in Python, and most changes deploy with main: no new upload of the app.
 - What it does: Review new jobs (co-ops and internships: Approve, Not for me, Skip, Details, Undo for a minute); Waiting
   on you (assistant sessions: approve or decline a Submit, End it as on the page); an Apply run (its multiple-choice
-  questions, Skip this job, Stop, Force stop); Today (this week's numbers).
+  questions, Skip this job, Stop, Force stop); Today (this week's numbers); voice answers to an assistant session (VOICE).
 - What it never does: start an Apply run (SAFETY RULES 7: Start stays on the laptop or the phone's page), type anything
-  (a question that needs words says "answer on your phone"), change settings, answers or pairing.
+  but what you said and read back (VOICE; an Apply run's question that needs words still says "answer on your phone"),
+  change settings, answers or pairing.
 
 SETUP (once; the steps that need you)
 1. Sign in at hub.evenrealities.com with your Even account, then reopen the Even app (Even Hub then shows Scan QR).
@@ -29,6 +31,8 @@ SETUP (once; the steps that need you)
    address (filled in by the build) and the code. The glasses then show NUauto.
 5. It shows in the page's Settings > Homelab > Paired devices with a "glasses" chip; Unpair there (or `nuauto review unpair
    <name>`) cuts it off. Pair again from the app's page (Details > Pair again).
+6. Voice answers (VOICE): `nuauto glasses voice setup` (from the laptop it runs on the homelab over ssh) installs Whisper
+   there and fetches its model, once. Until then the glasses say "Voice answers aren't set up on the homelab yet".
 
 INSTALL (after the merge, once the homelab runs it)
 - `nuauto glasses build` builds and packs the app for the homelab's address (work/glasses/nuauto-<version>.ehpk; its
@@ -40,7 +44,9 @@ INSTALL (after the merge, once the homelab runs it)
   `evenhub promote <version> --package-id <id> --to beta`, `evenhub testers add <your Even account email> --package-id
   <id>`, then accept the invite in the Even app.
 - The package id: com.nuauto.glasses, or local_config.json "glasses_package_id" (Even's ids are unique across accounts).
-- A new upload is needed only when glasses/ changes; screens and rules come from the homelab.
+- A new upload is needed only when glasses/ changes; screens and rules come from the homelab. 0.2.0 (voice answers) is
+  one: it adds the microphone permission (the Even app may ask you to allow it) and protocol 2 (an older app on a newer
+  homelab says "update app" and is offered no voice).
 
 GESTURES (the R1 ring or the temples)
   swipe down / up    a list: moves the highlight. A text: the next screen / the one before (a long text shows a screen
@@ -48,7 +54,8 @@ GESTURES (the R1 ring or the temples)
                      its first, the job before.
   tap                a list: chooses the line. A text or a card: its actions (a list over it).
   double tap         back (a list over the screen closes first). On the first screen: Even's "exit?" dialog.
-  hold, then let go  approves a Submit, on its review screen only (SCREENS).
+  hold, then let go  approves a Submit, on its review screen only (SCREENS). On a session waiting for your answer (and
+                     on what it heard): hold, talk, let go (VOICE).
   Even's menu        its own gesture: Home, Refresh, Waiting on you.
 - A list's line is chosen by its place (the glasses say only which line). A read that redraws a list puts the highlight
   back on the first line, so a tap within 1.5 s of such a redraw is refused ("The list changed: tap again"). Reads never
@@ -67,7 +74,10 @@ SCREENS
 - Waiting on you: the sessions, what waits on you first (approve submit?, went through?, answer it, its terminal asks),
   and a run's question. A session: what it says, and its actions: Review and approve submit, Decline submit, the End
   menu (it went through, not submitted, drop it (why), requires free-response, do it on the laptop) or the finish
-  question. After your answer, until the agent picks it up, it says "Submit answered".
+  question. After your answer, until the agent picks it up, it says "Submit answered". Waiting for your answer (or
+  working): "Answer by voice" ("Tell it something by voice") first in its actions, and a hold talks (VOICE).
+- Your answer (reply/<slot>/<key>/<clip>): YOU SAID and what Whisper heard; Send it, Say it again, Add more, Cancel:
+  send nothing. A hold adds to it.
 - Approve submit: the guard's own question, whole (what it will click, the page, every guess you haven't confirmed and
   every answer you changed); the screenshot stays on the phone's page. Read it to its last screen (when it has more than
   one), hold the ring 1 s (the top line: "Let go now to approve"), let go. An early let-go, another touch, or a let-go
@@ -82,6 +92,34 @@ THE PHONE'S PAGE (in the Even app, under NUauto)
 - Pairing (the homelab's address, the code, a name); then Connected / Offline, a copy of the glasses' screen with Up /
   Tap / Down / Back (and Hold, where a hold does something), Details (address, versions, the last events and problems),
   Pair again, Forget this pairing.
+
+VOICE (2026-12-17, my request: "for 'needs typed answer', could we offer that?"; voice.py, glasses.py voice_clip / reply)
+- Even's SDK gives the app the glasses' microphone (bridge.audioControl; manifest permission "g2-microphone") as 16 kHz,
+  16-bit mono PCM frames; Even has no speech-to-text. So the homelab writes it down: Whisper (faster-whisper 1.2.1,
+  pyproject's "voice" extra; model small.en, ~480 MB in ~/.cache/huggingface, int8 on the CPU). The sound never leaves
+  the homelab and is never saved (logs/voice.log has sizes and times, never words).
+- Where: an assistant session waiting for your answer, or working (glasses.TALK_STATES; not while a Submit or its
+  terminal asks, nor once it ended). An Apply run's text questions stay on the phone: a misheard answer would go in the
+  answer bank and be reused (my call, 2026-12-17).
+- How: hold the ring and talk, let go when done (or "Answer by voice": talk, tap when done). The top line: "Listening
+  0:07 ||||" (the bars: how loud); double tap cancels. Then "Got it (7 s). Writing down what you said...", then your
+  answer's screen. Only its Send types it into the session, as the page's Reply (review.act "reply"); the glasses send
+  the answer's id, never text. Say it again replaces it; Add more (or a hold there) adds to it.
+- Limits: 0.4 s to 60 s a clip (at 60 s it stops by itself and goes); an answer is kept 30 minutes, in memory, for those
+  glasses and that session only; 4000 characters at most (review.MAX_REPLY).
+- The microphone is on only while you talk: off at let-go (300 ms later, for the last word), at a cancel, when Even's
+  menu opens, the glasses go away, or the phone hides the app; sound at any other time turns it off. No sound within 3 s:
+  "No sound from the glasses' microphone yet"; by 6 s it gives up. Refused (permission): it says so.
+- The homelab out of reach (or no answer in 60 s): the recording is kept: "Send the recording again" / "Throw it away".
+- Whisper runs in its own process (`nuauto glasses voice worker`, started when a screen you can talk on is shown, so it
+  is ready when you let go; it quits after 10 minutes unused; one clip at a time; stuck or crashed: a new one for the
+  next clip). nuauto-web never loads the model. Measured on the laptop's CPU: ~1 s to start, ~1.3 s for 14 s of
+  speech (the homelab's: not yet).
+- A clip's rate is checked: the app times the sound (over 1.5 s or more); far from 16 kHz and near another usual rate,
+  the homelab takes it as that one (voice.rate_of). Even's docs say 16 kHz; the simulator sent 16 kHz.
+- The demo writes nothing down: it says how long and how loud you talked (silence: "Heard nothing"); `nuauto glasses dev
+  --demo --voice` writes it down for real (faster-whisper on the laptop: `nuauto glasses voice setup --here`). Its
+  Send says the demo has no assistant to type into.
 
 WHAT IT DOES WHEN THINGS GO WRONG
 - Offline: the screen stays, the top line says "offline", reads are tried again (2, 4, 8, 15, 30 s); after 3 failures a
@@ -123,20 +161,30 @@ WHAT THE SIMULATOR SHOWED (Even's evenhub-simulator 0.9.5; `nuauto glasses sim -
 - shutDownPageContainer(1) left its glasses blank, with no events after (the Even app shows an exit dialog).
 - Pairing, Review (approve, the toast, the next card), Details, the Submit review (refused before its last screen,
   approved by a hold), Even's menu, and a page reload all worked there against the demo page.
+- Voice, with real Whisper (dev --demo --voice) and a test microphone (FOR AGENTS): hold, talk, let go and Answer by
+  voice / tap both wrote synthesized speech down word for word; the meter moved while it spoke. Its sound came as
+  audioEvent {audioPcm: [bytes as numbers]}, a sysEvent hold (9) and let-go (10) around it, about real time at 16 kHz;
+  its silence read 128 (a small offset, harmless).
 
 PROTOCOL (homelab <-> app; glasses.py's docstring has every field)
 - GET /api/glasses/screen?id= home | today | review/<nuworks|intern> (&after=<id>: the next cards) | job/<id> | waiting |
-  session/<slot>/<key> | submit/<slot>/<key> | drop/<slot>/<key> | run | ping -> {title, kind: menu | deck | text, items |
-  cards | text, actions, hold, read_to_end, poll, attention, version, protocol}.
+  session/<slot>/<key> | submit/<slot>/<key> | drop/<slot>/<key> | reply/<slot>/<key>/<clip> | run | ping, &v=<the
+  app's protocol> -> {title, kind: menu | deck | text, items | cards | text, actions, hold, talk, read_to_end, poll,
+  attention, version, protocol}. An item: go | act (+ confirm) | local | voice ({slot, key[, clip]}: talk, tap to stop).
 - POST /api/glasses/act {do, ...} -> {toast, undo, go, back, done}. POST /api/glasses/pair {code, name} -> {key, name}.
+  POST /api/glasses/voice?slot=&key=[&clip=][&rate=] (raw PCM, application/octet-stream) -> {go: reply/...}.
 - Every screen fits the glasses (20 items of 60 characters; cards 990 characters, other texts 4000); version is a hash:
-  unchanged = nothing drawn again. PROTOCOL = 1 on both sides; a newer homelab says "update app".
+  unchanged = nothing drawn again. PROTOCOL = 2 on both sides (2: voice); a newer homelab says "update app", and voice
+  goes only to an app that reads with v=2 or later.
 
 COMMANDS
   nuauto glasses pair [<name>]     a pairing code (the laptop asks the homelab over ssh)
   nuauto glasses build [--demo]    build and pack it (laptop): work/glasses/nuauto-<version>.ehpk; prints Even's commands
   nuauto glasses dev [--demo]      serve it for Scan QR over Tailscale (laptop); --demo: the demo page, paired by itself
   nuauto glasses sim [--demo]      open it in Even's simulator (laptop); its automation API on 127.0.0.1:9898
+                                   (--demo --voice, for either: the demo writes what you say down with Whisper)
+  nuauto glasses voice setup [--here]   install Whisper and fetch its model (on the homelab; --here: this computer)
+  nuauto glasses voice test <wav>  write a WAV file down as the glasses' clips are (the text, the times)
   cd glasses && npm ci             the app's packages (Node 24); then npm test, npm run typecheck, npm run build
 
 FOR AGENTS
@@ -147,9 +195,17 @@ FOR AGENTS
   the real homelab page.
 - A double tap on the first screen asks Even to exit: the simulator then stays blank (touch glasses/src/main.ts to
   reload the page).
-- The user's ~/.npmrc has min-release-age=7: pin package versions more than a week old.
+- The user's ~/.npmrc has min-release-age=7: pin package versions more than a week old (voice setup installs with uv's
+  --exclude-newer a week back, the same rule).
+- Voice in the simulator: it hears an ALSA device (--list-audio-input-devices, --aid). A test microphone without touching
+  the laptop's own: `pactl load-module module-pipe-source source_name=nuauto_vmic file=<fifo> format=s16le rate=16000
+  channels=1` (loading it made it the default microphone: put the default back at once with pactl set-default-source),
+  a script writing 16 kHz PCM into the fifo in real time, and the simulator started with PIPEWIRE_NODE=nuauto_vmic
+  --aid alsa:pipewire. Unload the module after. NUAUTO_VOICE_PYTHON=<a Python with faster-whisper> runs the worker with
+  it when NUauto's own has none (dev only). Speech: espeak-ng -w <wav> "...".
 
 WHAT IS PROVEN FOR REAL, and what is not yet: docs/STATUS.md (my local log). Not yet on the glasses: plain http to the
 homelab's Tailscale address from an installed build (if refused: Tailscale HTTPS for the homelab, and the page accepting
 that Host), the exit dialog, which gesture opens Even's menu (it must not be a hold), the ring's scroll steps, the
-999-byte limits, a beta build with the phone locked.
+999-byte limits, a beta build with the phone locked; voice: the glasses' own microphone (its rate, its sound in a noisy
+room), the permission prompt, a hold of many seconds on the ring, Whisper's times on the homelab itself.

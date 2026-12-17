@@ -1,17 +1,22 @@
 // What NUauto's homelab page sends the glasses (src/nuauto/glasses.py builds it; docs/GLASSES.md). The server owns every
 // word on screen; this app only draws it and sends back what you chose.
 
-export const PROTOCOL = 1
+export const PROTOCOL = 2 // 2: voice answers (talk, voice items, reply screens). Sent with every read (v=).
 
 export type Act = { do: string; [key: string]: unknown }
 
-/** A list item or an action. Exactly one of go / act / local says what choosing it does. */
+/** Where a spoken answer goes: an assistant session (its slot and key), and the answer it adds to (clip: Add more). */
+export type Talk = { slot: number; key: string; clip?: string }
+
+/** A list item or an action. Exactly one of go / act / local / voice says what choosing it does. */
 export type Item = {
   label: string
   go?: string // open this screen
   act?: Act // send this action
   confirm?: string // ask this first (Yes / No) before sending act
-  local?: 'next' | 'back' | 'close' | 'cancel' // the next card / back one screen / close the deck / not this (a Yes / No)
+  local?: 'next' | 'back' | 'close' | 'cancel' | 'resend' // the next card / back one screen / close the deck / not this
+  //                                                           (a Yes / No) / the clip not sent, again
+  voice?: Talk // start talking (a tap stops), for this session
 }
 
 export type Card = { id: string; title: string; text: string; actions: Item[] }
@@ -28,6 +33,7 @@ export type Screen = {
   actions?: Item[]
   hold?: { label: string; act: Act } // taken by holding the ring for HOLD_MS, never by a tap
   read_to_end?: boolean // the text must be scrolled to its end before the hold works
+  talk?: Talk // (text) hold the ring and talk, let go to stop: the answer goes to this session (never with hold)
   poll: number // seconds between reads while shown; 0 = never
   attention: Attention
   version: string

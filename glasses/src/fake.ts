@@ -3,8 +3,9 @@
 // event), a text scrolls a line a swipe (wrapped as the glasses do: layout.wrap) and reports its top and end (SCROLL_TOP / SCROLL_BOTTOM) only when
 // you push past them, a tap on a list says only its line's index (left out for the first, as protobuf does; names:
 // also its text, as the docs say it may), a tap on a text is a bare sysEvent, CLICK has no eventType, a double tap and
-// a long press come as sysEvents, the OS's menu and exit dialog send FOREGROUND_ENTER / EXIT. window.__glasses drives
-// them: press('tap' | 'double' | 'up' | 'down' | 'hold' | 'release'), menu(id), layer(open), status({...}), state().
+// a long press come as sysEvents, the OS's menu and exit dialog send FOREGROUND_ENTER / EXIT; the microphone sends
+// sound only while on. window.__glasses drives them: press('tap' | 'double' | 'up' | 'down' | 'hold' | 'release'),
+// menu(id), layer(open), status({...}), speak(seconds) / sound(pcm), state().
 import type { Glasses, Status } from './glasses'
 import { toGesture, type Gesture } from './input'
 import {
@@ -21,9 +22,13 @@ export class FakeGlasses implements Glasses {
   calls: string[] = [] // what reached the "firmware": create, rebuild, head, body
   dupes = false // also send each touch a second time, the other way, as the glasses may
   names = false // list taps also carry the line's text (currentSelectItemName)
+  micOpen = false
+  micWorks = true // false: the microphone refuses to turn on
+  micCalls: boolean[] = []
   private started = false
   private gestureCbs: ((g: Gesture, raw: unknown) => void)[] = []
   private statusCbs: ((s: Status) => void)[] = []
+  private audioCbs: ((pcm: Uint8Array) => void)[] = []
 
   constructor(private el: HTMLElement | null = null) {}
 
@@ -69,6 +74,36 @@ export class FakeGlasses implements Glasses {
 
   onStatus(cb: (s: Status) => void): void {
     this.statusCbs.push(cb)
+  }
+
+  async mic(open: boolean): Promise<boolean> {
+    this.micCalls.push(open)
+    if (open && !this.micWorks) return false
+    this.micOpen = open
+    this.draw()
+    return true
+  }
+
+  onAudio(cb: (pcm: Uint8Array) => void): void {
+    this.audioCbs.push(cb)
+  }
+
+  // ---------------------------------------------------------------- the microphone
+
+  /** A frame of sound (heard only while the microphone is on, as on the glasses). */
+  sound(pcm: Uint8Array): void {
+    if (this.micOpen) this.audioCbs.forEach((cb) => cb(pcm))
+  }
+
+  /** seconds of talking (a loud tone; loud = false: silence), at once, in 100 ms frames of 16 kHz 16-bit PCM. */
+  speak(seconds: number, loud = true): void {
+    const n = 1600
+    for (let f = 0; f < Math.round(seconds * 10); f++) {
+      const b = new Uint8Array(n * 2)
+      const v = new DataView(b.buffer)
+      for (let i = 0; i < n; i++) v.setInt16(i * 2, loud ? Math.round(12000 * Math.sin((f * n + i) / 8)) : 0, true)
+      this.sound(b)
+    }
   }
 
   // ---------------------------------------------------------------- the ring
@@ -143,6 +178,7 @@ export class FakeGlasses implements Glasses {
       shown: body?.kind === 'text' ? this.lines().slice(this.offset, this.offset + SCREEN_LINES).join('\n') : '',
       atEnd: body?.kind === 'text' ? this.offset >= Math.max(0, this.lines().length - SCREEN_LINES) : true,
       exitDialog: this.exitDialog,
+      micOpen: this.micOpen,
       calls: [...this.calls],
     }
   }
@@ -194,6 +230,12 @@ export class FakeGlasses implements Glasses {
       pre.className = 'g-text'
       pre.textContent = this.lines().slice(this.offset, this.offset + SCREEN_LINES).join('\n')
       el.append(pre)
+    }
+    if (this.micOpen) {
+      const m = document.createElement('div')
+      m.className = 'g-mic'
+      m.textContent = '(microphone on)'
+      el.append(m)
     }
     if (this.exitDialog) {
       const d = document.createElement('div')

@@ -3124,6 +3124,17 @@ class Handler(BaseHTTPRequestHandler):
         pairing = path == "/api/glasses/pair"
         if not pairing and not self._glasses_authed():  # (a body is read only for paired glasses, or a pairing code)
             return self._glasses_not_paired()
+        if path == "/api/glasses/voice":  # a clip from the glasses' microphone: raw PCM, not JSON (voice.py)
+            raw = self._read_body(glasses.VOICE_MAX_BODY)
+            if raw is None:
+                return self._error(413, "That clip is too long for the homelab.")
+            if self.headers.get("X-NUauto") != "1" or \
+                    not self.headers.get("Content-Type", "").startswith("application/octet-stream"):
+                return self._error(403, "forbidden")
+            APP.last_request = now()
+            glasses.note_origin(REQUEST.device, self.headers.get("Origin"))
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            return self._call(lambda: glasses.voice_clip(q, raw))
         raw = self._read_body(4_000 if pairing else GLASSES_MAX_BODY)
         if (raw is None or self.headers.get("X-NUauto") != "1"
                 or not self.headers.get("Content-Type", "").startswith("application/json")):

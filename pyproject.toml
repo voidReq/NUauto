@@ -18,6 +18,11 @@ dependencies = [
     "pywebview==6.2.1; sys_platform == 'darwin'",  # NUauto's own window on macOS (window.py); Linux uses the system's GTK
 ]
 
+[project.optional-dependencies]
+# Voice answers from the glasses (voice.py: Whisper on the homelab's CPU). Not installed by default: on the homelab,
+# `nuauto glasses voice setup` installs it (deploy.py's reinstall keeps it).
+voice = ["faster-whisper==1.2.1"]
+
 [project.scripts]
 nuauto = "nuauto.cli:main"
 
