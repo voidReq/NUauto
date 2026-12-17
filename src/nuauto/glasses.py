@@ -30,9 +30,11 @@ A screen: {"id", "title", "kind": "menu" | "deck" | "text", "items" (menu), "car
 nothing to redraw). An item or action: {"label", "go": <screen id>} | {"label", "act": {...}, "confirm": "<question>"}
 | {"label", "local": "next" | "back"} | {"label", "voice": <talk>} (start talking; a tap stops). "talk" (text: hold the
 ring and talk, let go to stop): {"slot", "key"[, "clip": the answer it adds to]}; only to an app that reads screens with
-v=VOICE_PROTOCOL or later (an older one shows "update app"). All text is plain ASCII (the glasses' one font drops anything else without a
-word), clipped to what the glasses take (LIST_MAX items of ITEM_MAX characters) and TEXT_LONG characters of text,
-which the app shows a screen at a time (glasses/src/layout.ts pages).
+v=VOICE_PROTOCOL or later (an older one shows "update app"). "icon" (an item): what its line starts with (else the app
+picks one for what it does). Text is what the glasses' one font draws (GLYPHS: docs/GLASSES.md, THE FONT; anything else
+it leaves blank) for an app that reads with v=UNICODE_PROTOCOL or later, plain ASCII for an older one (it counts
+characters, not bytes), clipped to what the glasses take, in UTF-8 bytes (LIST_MAX items of ITEM_MAX, TEXT_LONG of
+text, which the app shows a screen at a time: glasses/src/layout.ts pages).
 
   nuauto glasses pair [<name>]     a pairing code for the glasses app (the laptop asks the homelab for it over ssh)
   nuauto glasses build [--demo]    build and pack the glasses app (laptop): work/glasses/nuauto-<version>.ehpk
@@ -42,6 +44,7 @@ which the app shows a screen at a time (glasses/src/layout.ts pages).
 --demo: against the demo homelab page on this computer (made-up data, nothing real), started for you. --voice (with
 --demo): the demo writes what you say down for real (faster-whisper on this computer: voice setup --here).
 """
+import contextvars
 import hashlib
 import json
 import os
@@ -58,13 +61,15 @@ from urllib.parse import urlencode, urlparse
 from nuauto import config
 from nuauto import voice
 
-PROTOCOL = 2         # 2: voice answers (talk, voice items, reply screens)
+PROTOCOL = 3         # 2: voice answers (talk, voice items, reply screens); 3: text in the glasses' font, items' icons
+UNICODE_PROTOCOL = 3  # the app's protocol from which it is sent more than ASCII (it counts bytes, and draws boxes)
 VOICE_PROTOCOL = 2   # the app's own protocol (v= on its reads) from which it can talk
 LIST_MAX = 20        # items in a glasses list (the firmware's limit)
-ITEM_MAX = 60        # characters per list item (the firmware takes 63 bytes)
-TEXT_MAX = 990       # a review card's text: about three screens (the whole posting is its Details)
-TEXT_LONG = 4000     # any other text: the app shows it a screen at a time (a text box takes 999 bytes)
-TITLE_MAX = 52       # the top line
+ITEM_MAX = 58        # bytes per list item (the firmware takes 63: the app puts an icon and a space before it)
+TEXT_MAX = 990       # bytes of a review card's text: about three screens (the whole posting is its Details)
+TEXT_LONG = 4000     # bytes of any other text: the app shows it a screen at a time (a text box takes 999 bytes)
+TITLE_MAX = 52       # the top line (bytes; the app also cuts it to its box's width)
+RULE = "\u2500" * 27  # a line across a card (540 px of the 554 a line takes: glasses/src/layout.ts WRAP_PX)
 TOAST_MAX = 80
 SHORT_TEXT = 300     # a text this short fits on one screen: nothing to scroll before a hold
 DECK_BATCH = 25      # review cards per read (the plugin reads the next batch before the last ones)
@@ -116,12 +121,31 @@ _MAP = {"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'
         "\u0152": "OE", "\u00f8": "o", "\u00d8": "O", "\u0142": "l", "\u0141": "L", "\u0111": "d", "\u0110": "D"}
 
 
+# What the glasses' font draws beyond ASCII, measured in Even's simulator (docs/GLASSES.md, THE FONT; each one's width:
+# glasses/src/layout.ts WIDTHS): Latin letters with their accents (U+00C0-U+017F), and these. Curly quotes are drawn,
+# but small: they stay ASCII's.
+GLYPHS = frozenset("\u2500\u2501\u2502\u2503\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c\u250f\u2513"
+                   "\u2517\u251b\u256d\u256e\u256f\u2570\u2550"  # box lines
+                   "\u25b6\u25c0\u25b2\u25bc\u25b7\u25c1\u25b3\u25bd\u25cf\u25cb\u25ce\u25c6\u25c7\u25a0\u25a1\u25a3"
+                   "\u2605\u2606\u2665\u266a\u24d8\u221a\u2192\u2190\u2191\u2193\u21d2"  # shapes, arrows
+                   "\u2014\u2013\u2026\u2022\u00b7\u203a\u2039\u00ab\u00bb\u00d7\u00f7\u00b1\u00b0\u20ac\u2122"
+                   "\u00a3\u00a5\u00a2\u00a7\u00b6\u00a9\u00ae\u00bc\u00bd\u00be\u00bf\u00a1\u00b2\u00b3\u00b9\u00ba")
+_UNICODE = contextvars.ContextVar("glasses_unicode", default=False)  # this read's app takes GLYPHS (screen())
+
+
+def drawable(c):
+    """Whether the glasses' font draws c (beyond ASCII) and this read's app takes it."""
+    return _UNICODE.get() and (c in GLYPHS or ("\u00c0" <= c <= "\u017f" and c not in "\u00d7\u00f7"))
+
+
 def glyphs(s):
-    """Text the glasses can draw: plain ASCII (their one font silently drops anything else). Accents come off
-    (e => e), quotes and dashes become their ASCII look-alikes, other letters become "?", emoji go."""
+    """Text the glasses can draw. For an app from UNICODE_PROTOCOL: ASCII, GLYPHS and accented letters; for an older
+    one plain ASCII (accents come off: e => e). Then quotes and dashes become their look-alikes, other letters "?",
+    emoji go (the font leaves them blank)."""
     out = []
-    for c in unicodedata.normalize("NFKD", "".join(_MAP.get(c, c) for c in str(s or ""))):
-        if c == "\n" or " " <= c <= "~":
+    s = "".join(c if drawable(c) else _MAP.get(c, c) for c in str(s or ""))
+    for c in unicodedata.normalize("NFC" if _UNICODE.get() else "NFKD", s):
+        if c == "\n" or " " <= c <= "~" or drawable(c):
             out.append(c)
         elif c in "\t\r\u2028\u2029":
             out.append("\n" if c in "\u2028\u2029" else " ")
@@ -133,16 +157,22 @@ def glyphs(s):
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def size(s):
+    """s's size in UTF-8 bytes: what the glasses' limits count (for plain ASCII, its length)."""
+    return len(s.encode())
+
+
 def clip(s, n):
-    """s in at most n characters: cut at a word near the end, marked "..."."""
+    """s in at most n bytes: cut at a word near the end, marked "..." ("\u2026" for an app that draws it)."""
     s = glyphs(s)
-    if len(s) <= n:
+    if size(s) <= n:
         return s
-    cut = s[:n - 3]
+    dots = "\u2026" if _UNICODE.get() else "..."
+    cut = s.encode()[:n - size(dots)].decode(errors="ignore")
     space = max(cut.rfind(" "), cut.rfind("\n"))
-    if space > n - 24:
+    if space > 0 and space > len(cut) - 21:
         cut = cut[:space]
-    return cut.rstrip() + "..."
+    return cut.rstrip() + dots
 
 
 def line(s, n=ITEM_MAX):
@@ -158,7 +188,7 @@ def unique(items):
         n = seen.get(base, 0) + 1
         seen[base] = n
         if n > 1:
-            it["label"] = line(f"{base[:ITEM_MAX - 5]} ({n})")
+            it["label"] = line(f"{clip(base, ITEM_MAX - 5)} ({n})")
     return items[:LIST_MAX]
 
 
@@ -169,6 +199,23 @@ def screen(sid, q=None):
     gui, q = _gui(), q or {}
     sid = str(sid or "home")
     client = int(q["v"]) if str(q.get("v") or "").isdigit() else 1
+    mode = _UNICODE.set(client >= UNICODE_PROTOCOL)
+    try:
+        return _screen(gui, sid, q, client)
+    finally:
+        _UNICODE.reset(mode)
+
+
+def sep():
+    """Between facts on one line: a middle dot where the app draws it."""
+    return " \u00b7 " if _UNICODE.get() else " | "
+
+
+def bullet():
+    return "\u2022 " if _UNICODE.get() else "- "
+
+
+def _screen(gui, sid, q, client):
     name, _, rest = sid.partition("/")
     if sid == "home":
         out = home()
@@ -208,7 +255,7 @@ def screen(sid, q=None):
 
 def week_title(st):
     w = st.get("week") or {}
-    return f"NUauto | {w.get('applied', 0)}/{w.get('max', 0)} wk | {w.get('total', 0)}/{w.get('max_total', 0)}"
+    return f"NUauto{sep()}{w.get('applied', 0)}/{w.get('max', 0)} wk{sep()}{w.get('total', 0)}/{w.get('max_total', 0)}"
 
 
 def home():
@@ -223,7 +270,7 @@ def home():
     n = len(waits) + asks
     running = len(gui.assistants()["sessions"]) if gui.REMOTE else 0
     if n:
-        items.append({"label": f"Waiting on you ({n})", "go": "waiting"})
+        items.append({"label": f"Waiting on you ({n})", "go": "waiting", "icon": "\u25c6"})
     elif running:
         items.append({"label": f"Assistants: {running} working", "go": "waiting"})
     coops = {"label": f"Review co-ops ({st['counts']['review']})", "go": "review/nuworks"}
@@ -284,7 +331,7 @@ def today():
         what = TODO_WORDS.get(t.get("kind"), str(t.get("kind") or "").replace("_", " "))
         when = f", closes {t['closes_text']}" if t.get("closes_text") and not str(t["closes_text"]).startswith("no ") \
             else ""
-        lines.append(f"- {t.get('company') or ''}: {what}{when}")
+        lines.append(f"{bullet()}{t.get('company') or ''}: {what}{when}")
     return {"title": week_title(st), "kind": "text", "text": clip("\n".join(lines), TEXT_LONG),
             "actions": [{"label": "Back", "local": "back"}], "poll": 60}
 
@@ -315,9 +362,10 @@ def job_facts(j, d):
     extra = [d.get("category_label") or j.get("category_label"), d.get("posted_text"),
              "featured" if d.get("featured") else None, *(d.get("flags") or [])]
     return [j.get("company") or d.get("company") or "", j.get("title") or d.get("title") or "",
-            " | ".join(x for x in (d.get("pay"), d.get("location")) if x),
-            " | ".join(x for x in (f"{j['match']}% match" if j.get("match") is not None else "", when) if x),
-            " | ".join(x for x in extra if x)]
+            RULE if _UNICODE.get() else "",
+            sep().join(x for x in (d.get("pay"), d.get("location")) if x),
+            sep().join(x for x in (f"{j['match']}% match" if j.get("match") is not None else "", when) if x),
+            sep().join(x for x in extra if x)]
 
 
 def blocks_text(blocks):
@@ -326,7 +374,7 @@ def blocks_text(blocks):
         t = str(b.get("text") or "").strip()
         if not t:
             continue
-        out.append(t.upper() if b.get("kind") == "header" else f"- {t}" if b.get("kind") == "bullet" else t)
+        out.append(t.upper() if b.get("kind") == "header" else f"{bullet()}{t}" if b.get("kind") == "bullet" else t)
     return "\n".join(out)
 
 
@@ -345,10 +393,10 @@ def card(j, source):
     decide = {"do": "decide", "id": j["id"], "source": source}
     return {"id": j["id"], "title": line(f"{j.get('company', '')}: {j.get('title', '')}", TITLE_MAX),
             "text": clip(text, TEXT_MAX),
-            "actions": [{"label": "Approve", "act": {**decide, "decision": "approve"}},
-                        {"label": "Not for me", "act": {**decide, "decision": "no"}},
+            "actions": [{"label": "Approve", "act": {**decide, "decision": "approve"}, "icon": "\u2605"},
+                        {"label": "Not for me", "act": {**decide, "decision": "no"}, "icon": "\u25cb"},
                         {"label": "Skip for now", "local": "next"},
-                        {"label": "Details", "go": f"job/{j['id']}"},
+                        {"label": "Details", "go": f"job/{j['id']}", "icon": "\u24d8"},
                         {"label": "Back to the list", "local": "close"}]}
 
 
@@ -369,8 +417,8 @@ def job(job_id):
     source = "intern" if d.get("source") == "simplify" else "nuworks"
     decide = {"do": "decide", "id": job_id, "source": source}
     return {"title": f"{d.get('company', '')}: {d.get('title', '')}", "kind": "text", "text": clip(text, TEXT_LONG),
-            "actions": [{"label": "Approve", "act": {**decide, "decision": "approve"}},
-                        {"label": "Not for me", "act": {**decide, "decision": "no"}},
+            "actions": [{"label": "Approve", "act": {**decide, "decision": "approve"}, "icon": "\u2605"},
+                        {"label": "Not for me", "act": {**decide, "decision": "no"}, "icon": "\u25cb"},
                         {"label": "Back", "local": "back"}]}
 
 
@@ -431,7 +479,8 @@ def session(slot, key, talk_ok=False):
     base = {"slot": int(slot), "key": key}
     can_talk = talk_ok and word in TALK_STATES and voice.unavailable() is None
     since = (s.get("attention") or {}).get("since")
-    lines = [": ".join(x for x in (v.get("company"), v.get("title")) if x), v.get("where") or "",
+    lines = [": ".join(x for x in (v.get("company"), v.get("title")) if x), RULE if _UNICODE.get() else None,
+             v.get("where") or "",
              (v.get("text") or "") + (f" (since {time.strftime('%H:%M', time.localtime(float(since)))})"
                                       if since and word not in ("working", "answered") else "")]
     if word == "prompt":
@@ -453,9 +502,9 @@ def session(slot, key, talk_ok=False):
     if a and a.get("answered"): # (until the agent moves on, its state still says it asks)
         lines += ["", f"Submit answered: {a['answered']} (by {a.get('by') or 'you'}). The agent picks it up in a moment."]
     if a and not a.get("answered"):
-        actions += [{"label": "Review and approve submit", "go": f"submit/{slot}/{key}"},
+        actions += [{"label": "Review and approve submit", "go": f"submit/{slot}/{key}", "icon": "\u2605"},
                     {"label": "Decline submit", "act": {"do": "session", "op": "decline", "id": a["id"], **base},
-                     "confirm": "Decline: tell it not to submit?"}]
+                     "confirm": "Decline: tell it not to submit?", "icon": "\u25cb"}]
     company = v.get("company") or "this job"
     if word == "finish":
         for op, label in (("y", "It went through"), ("n", "Not submitted"), ("free", "No: it wants free-response"),
@@ -581,9 +630,11 @@ def submit_text(a):
     """What the glasses show before you approve a Submit: the guard's own question (what, where, every guess you
     haven't confirmed and every answer you changed), whole, or None when the glasses can't show all of it."""
     url = re.sub(r"^https?://", "", a.get("url") or "")
-    text = glyphs(f"IT WILL: {a.get('what') or ''}\nON: {url}\n\n{a.get('why') or ''}\n\n"
+    gap = f"\n{RULE}\n" if _UNICODE.get() else "\n\n"
+    why = re.sub(r"(?m)^- ", bullet(), str(a.get("why") or ""))  # (its own list's dashes: the font's bullets)
+    text = glyphs(f"IT WILL: {a.get('what') or ''}\nON: {url}{gap}{why}\n\n"
                   "The page's screenshot is on your phone (NUauto's page).")
-    return text if len(text) <= TEXT_LONG - 120 else None
+    return text if size(text) <= TEXT_LONG - 120 else None
 
 
 def submit(slot, key):
@@ -605,7 +656,7 @@ def submit(slot, key):
     text = submit_text(a)
     base = {"slot": int(slot), "key": key, "id": a["id"]}
     decline = {"label": "Decline submit", "act": {"do": "session", "op": "decline", **base},
-               "confirm": "Decline: tell it not to submit?"}
+               "confirm": "Decline: tell it not to submit?", "icon": "\u25cb"}
     if text is None:
         return {"title": title, "kind": "text", "text": "This review is too long for the glasses to show whole. "
                 "Approve or decline it on your phone (NUauto's page).", "actions": [decline, back], "poll": 4}
@@ -674,7 +725,7 @@ def run():
     lines = [f"{t.label or t.kind}: {'stopping (as Ctrl+C)...' if stopping else v['state']}"]
     row = v.get("row") or {}
     if row.get("row") and v["state"] == "running":
-        lines.append(f"Now: row {row['row']} {row.get('company') or ''} - {row.get('title') or ''}")
+        lines.append(f"Now: row {row['row']} {row.get('company') or ''}{sep()}{row.get('title') or ''}")
     if v.get("done_rows"):
         lines.append(f"Done: {len(v['done_rows'])} (" + ", ".join(
             f"{d.get('row')} {d.get('outcome', '')}".strip() for d in v["done_rows"][-4:]) + ")")
@@ -704,10 +755,11 @@ def run():
         lines += ["", "LOG:"] + [str(x) for x in v["log"][-8:]]
     if stopping:  # (as the page's Force stop: only if Stop does nothing)
         actions.append({"label": "Force stop (if Stop did nothing)", "act": {"do": "run_stop", "task": t.id, "force": True},
-                        "confirm": "Force stop? Kills it at once; a row whose Submit was clicked stays Needs Human."})
+                        "confirm": "Force stop? Kills it at once; a row whose Submit was clicked stays Needs Human.",
+                        "icon": "\u25a0"})
     elif v["state"] == "running":
         actions.append({"label": "Stop the run", "act": {"do": "run_stop", "task": t.id},
-                        "confirm": "Stop the run (as Ctrl+C)?"})
+                        "confirm": "Stop the run (as Ctrl+C)?", "icon": "\u25a0"})
     actions.append(back)
     return {"title": f"{'Apply run' if t.kind == 'apply' else t.label or t.kind}: {v['state']}", "kind": "text",
             "text": clip("\n".join(lines), TEXT_LONG), "actions": unique(actions),

@@ -272,7 +272,8 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_share     answer banks, settings, logins both machines share (sync.share)
   test_link      the laptop's link to the homelab's page (pairing, /api/homelab/ routes, an Apply run there)
   test_glasses   the glasses routes on the demo homelab: auth (Bearer only, kinds, Host, CORS, limits), every screen within
-                 the glasses' limits, Review approve / undo, sessions (the hold, stale ids, End, drop), an Apply run's
+                 the glasses' limits (bytes) in both text modes (plain ASCII before protocol 3; the font's symbols, icons
+                 and rules from 3), Review approve / undo, sessions (the hold, stale ids, End, drop), an Apply run's
                  question, Stop / Force stop, the try limit; voice: who is offered it, the clip route's checks, the
                  answer screen, Send only on its own session; Start an assistant (the queue, refusals, what it lists:
                  no laptop rows, no co-ops while they are off; its taps in process); the widget (its token, its text,
@@ -280,11 +281,12 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
                  127.0.0.1 listener, the Host)
   test_voice     voice.py: the pinned package, clip checks, rate_of, the worker process (kept, restarted when it errs,
                  crashes or hangs, idle stop, no words in its log; faster-whisper itself is not needed)
-  test_glasses_js    the glasses app's typecheck and vitest (glasses/tests: gestures, layout and pages, the app's state
-                 machine, the widget's token); the widget in a build (and Even's packer, where installed); skipped without
+  test_glasses_js    the glasses app's typecheck and vitest (glasses/tests: gestures, layout and pages (bytes, widths, the
+                 boxes), the app's state machine (icons, the bottom line), the widget's token); the widget in a build (and Even's packer, where installed); skipped without
                  glasses/node_modules (CI installs them)
   test_glasses_ui    the built glasses app in headless Firefox (fake glasses) against the demo homelab: pair, approve and
-                 undo a card, a Submit read and held, the phone's buttons, a voice answer held and sent (the demo's)
+                 undo a card, a Submit read and held, the icons and bottom line, the phone's buttons, a voice answer held
+                 and sent (the demo's)
   test_homelab_app   the page as the homelab serves it (demo --remote)       test_homelab_settings   its Settings keys
   test_gui       the GUI server's security and flows (demo); tests/screens.py (not a test) opens every screen for test_gui,
                  test_homelab_app and test_link

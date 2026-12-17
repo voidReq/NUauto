@@ -13,7 +13,7 @@
 import { ApiError, type Api } from './api'
 import type { Glasses, Status } from './glasses'
 import type { Gesture } from './input'
-import { clip, HEAD_MAX, listItems, MENU_HOME, MENU_REFRESH, MENU_WAITING, pages, type Page } from './layout'
+import { clip, LINE_PX, listItems, MENU_HOME, MENU_REFRESH, MENU_WAITING, pages, textWidth, type Page } from './layout'
 import { PROTOCOL, type Act, type ActResult, type Attention, type Card, type Item, type Screen, type Talk } from './protocol'
 import { keyName, WIDGET, type Store } from './store'
 
@@ -21,7 +21,7 @@ export const HOLD_MS = 1000 // press this long, then let go, to approve a Submit
 export const HOLD_GIVE_UP_MS = 15_000 // no "let go" by then: nothing approved
 export const TOAST_MS = 4000
 export const UNDO_MS = 60_000
-const WAITING_FLOW = /^(waiting|session\/|submit\/|drop\/|reply\/)/ // (screens where you are on it: no "! N waiting")
+const WAITING_FLOW = /^(waiting|session\/|submit\/|drop\/|reply\/)/ // (screens where you are on it: no "● N waiting")
 export const QUIET_MS = 2000 // no redraw within this of your last touch
 export const LIST_SETTLE_MS = 1500 // a tap this soon after a list was redrawn by a read is not taken
 export const PING_S = 30 // screens that don't poll: the attention line this often
@@ -113,7 +113,7 @@ export class App {
   private pollTimer: ReturnType<typeof setTimeout> | null = null
   private failures = 0
   private decided = new Map<string, Card>()
-  private paged = { text: '', more: '', pages: [' '] }
+  private paged = { text: '', pages: [' '] }
   private busyText = '' // what the top line says while busy (else "Sending...")
   private unsent: { talk: Talk; pcm: Uint8Array; rate: number | null } | null = null // a clip the homelab didn't get
   private strayAt = 0 // sound while nobody talks: the microphone was turned off then
@@ -268,8 +268,7 @@ export class App {
     const s = f.screen
     const c = s?.kind === 'deck' ? f.cards[f.card] : null
     const text = s?.kind === 'deck' ? (c ? c.text : this.deckEnd(f)) : s?.text || ' '
-    const more = c ? 'swipe down for the next job' : 'end'
-    if (this.paged.text !== text || this.paged.more !== more) this.paged = { text, more, pages: pages(text, more) }
+    if (this.paged.text !== text) this.paged = { text, pages: pages(text) }
     return this.paged.pages
   }
 
@@ -372,18 +371,57 @@ export class App {
   // ------------------------------------------------------------ drawing
 
   page(): Page {
-    const head = this.headText()
-    if (this.problem) return { head, body: { kind: 'text', text: this.problem.text } }
+    return { head: this.headText(), body: this.body(), foot: this.footText() }
+  }
+
+  private body(): Page['body'] {
+    if (this.problem) return { kind: 'text', text: this.problem.text }
     const o = this.overlay
-    if (o?.kind === 'notice') return { head, body: { kind: 'text', text: o.text } }
-    if (o?.kind === 'talk') return { head, body: { kind: 'text', text: talkText(o) } }
-    if (o && o.kind !== 'hold') return { head, body: { kind: 'list', items: o.items.map((i) => i.label) } }
+    if (o?.kind === 'notice') return { kind: 'text', text: o.text }
+    if (o?.kind === 'talk') return { kind: 'text', text: talkText(o) }
+    if (o && o.kind !== 'hold') return { kind: 'list', items: o.items.map(itemLine) }
     const f = this.top
     const s = f.screen
-    if (!s) return { head, body: { kind: 'text', text: 'Loading...' } }
-    if (s.kind === 'menu') return { head, body: { kind: 'list', items: (s.items || []).map((i) => i.label) } }
+    if (!s) return { kind: 'text', text: 'Loading...' }
+    if (s.kind === 'menu') return { kind: 'list', items: (s.items || []).map(itemLine) }
     const ps = this.pagesOf(f)
-    return { head, body: { kind: 'text', text: ps[Math.min(f.page, ps.length - 1)] } }
+    return { kind: 'text', text: ps[Math.min(f.page, ps.length - 1)] }
+  }
+
+  /** The bottom line: what each gesture does on this screen (▲▼ swipe, ● tap, ●● double tap, ■ hold), and where you
+   *  are in a long text. */
+  footText(): string {
+    const back = `●● ${this.stack.length > 1 ? 'back' : 'exit'}`
+    const o = this.overlay
+    if (o?.kind === 'hold') return o.armed ? 'Let go now: approve' : 'Keep holding...   any other touch: not approved'
+    if (o?.kind === 'talk') {
+      if (o.phase === 'ending') return ' '
+      return `${o.by === 'hold' ? 'let go: done' : '● tap: done'}   ●● cancel`
+    }
+    if (this.problem) return `● tap: try again   ${back}`
+    if (o?.kind === 'notice') return '● tap: go on'
+    if (o?.kind === 'confirm') return '▲▼ move   ● tap: choose   ●● go back'
+    if (o) return '▲▼ move   ● tap: choose   ●● close'
+    const f = this.top
+    const s = f.screen
+    if (!s) return back
+    if (s.kind === 'menu') return `▲▼ move   ● tap: choose   ${back}`
+    const n = this.pagesOf(f).length
+    const at = `${Math.min(f.page, n - 1) + 1}/${n}`
+    const last = f.page >= n - 1
+    const parts: string[] = []
+    if (s.kind === 'deck') {
+      if (f.card >= f.cards.length) parts.push(f.cards.length ? '▲ the cards' : '')
+      else if (!last) parts.push(`▼ more ${at}`)
+      else parts.push(n > 1 ? `▼ next job (${at})` : '▼ next job')
+    } else if (n > 1) {
+      parts.push(last ? `▲ ${at}` : `▼ ${s.hold && s.read_to_end && !this.isRead(f) ? 'read on' : 'more'} ${at}`)
+    }
+    if (s.kind === 'text' && s.hold && (!s.read_to_end || this.isRead(f))) parts.push(`■ hold 1 s: ${s.hold.label}`)
+    else if (s.kind === 'text' && s.talk && !s.hold) parts.push('■ hold: talk')
+    parts.push('● tap: actions', back)
+    const line = parts.filter(Boolean).join('   ')
+    return textWidth(line) <= LINE_PX ? line : line.replace('● tap: actions', '● actions') // (a hold's words need room)
   }
 
   private deckEnd(f: Frame): string {
@@ -410,10 +448,10 @@ export class App {
     const a = this.attention
     const parts = []
     if (this.stale) parts.push('offline')
-    if (a && a.count > 0 && !WAITING_FLOW.test(this.top.id) && !this.problem) parts.push(`! ${a.count} waiting`)
+    if (a && a.count > 0 && !WAITING_FLOW.test(this.top.id) && !this.problem) parts.push(`● ${a.count} waiting`)
     if (this.newerServer && !this.problem) parts.push('update app')
     parts.push(title)
-    return parts.join(' | ')
+    return parts.join(' · ')
   }
 
   private frameTitle(): string {
@@ -426,9 +464,13 @@ export class App {
     return `${base} ${f.card + 1}/${f.cards.length}${f.more ? '+' : ''}`
   }
 
+  /** The top and bottom lines only (never the body: no redraw under your finger). */
   private drawHead(): void {
     if (this.covered) this.deferred = this.deferred ?? 'head'
-    else void this.glasses.head(this.headText()).catch((e) => this.log(`head: ${e}`))
+    else {
+      void this.glasses.head(this.headText()).catch((e) => this.log(`head: ${e}`))
+      void this.glasses.foot(this.footText()).catch((e) => this.log(`foot: ${e}`))
+    }
     this.emit()
   }
 
@@ -453,7 +495,7 @@ export class App {
   /** toast without drawing (the caller draws the page once). */
   private say(text: string): void {
     const t = clip(text.replace(/\s+/g, ' ').trim(), 240)
-    if (t.length > HEAD_MAX) {
+    if (textWidth(t) > LINE_PX) {
       this.overlay = { kind: 'notice', title: 'NUauto', text: `${t}\n\nTap to go on.` }
       return
     }
@@ -570,7 +612,7 @@ export class App {
       this.toast('The list changed: tap again.') //          for the list before)
       return null
     }
-    const shown = listItems(items.map((i) => i.label))
+    const shown = listItems(items.map(itemLine))
     let i = -1
     if (g.name !== undefined) {
       i = shown.indexOf(g.name)
@@ -630,7 +672,7 @@ export class App {
       const prev = this.overlay
       this.overlay = {
         kind: 'confirm', title: it.confirm, prev,
-        items: [{ label: 'No, go back', local: 'cancel' }, { label: `Yes: ${it.label}`, act: it.act }],
+        items: [{ label: 'No, go back', local: 'cancel' }, { label: `Yes: ${it.label}`, act: it.act, icon: '√' }],
       }
       this.render(true)
       return
@@ -691,7 +733,9 @@ export class App {
   private deckActions(f: Frame): Item[] {
     const c = f.cards[f.card]
     const items: Item[] = c ? [...c.actions] : [{ label: 'Refresh', act: { do: 'refresh' } }, { label: 'Back', local: 'back' }]
-    if (this.undo && this.undo.until > Date.now()) items.splice(c ? 3 : 1, 0, { label: this.undo.label, act: this.undo.act })
+    if (this.undo && this.undo.until > Date.now()) {
+      items.splice(c ? 3 : 1, 0, { label: this.undo.label, act: this.undo.act, icon: '◁' })
+    }
     return items
   }
 
@@ -995,6 +1039,22 @@ export class App {
     if (this.top.id.startsWith('reply/') && this.stack.length > 1) this.stack.pop()
     this.open(r.go)
   }
+}
+
+/** What a list line starts with: the item's own icon, else one for what choosing it does. */
+export function itemIcon(it: Item): string {
+  if (it.icon) return it.icon
+  if (it.local === 'back' || it.local === 'close' || it.local === 'cancel') return '◀'
+  if (it.local === 'next') return '▼'
+  if (it.voice) return '♪'
+  if (it.go) return '▶'
+  if (it.act?.do === 'refresh') return '○'
+  return '●'
+}
+
+/** A list line as the glasses show it: its icon, then its label. */
+export function itemLine(it: Item): string {
+  return `${itemIcon(it)} ${it.label}`
 }
 
 function talkText(o: TalkOverlay): string {

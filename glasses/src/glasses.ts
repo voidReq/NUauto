@@ -1,4 +1,4 @@
-// The glasses as the app sees them: show a page, change its top line, open the OS's exit dialog, turn the microphone on
+// The glasses as the app sees them: show a page (its top line, body and bottom line), change its top line, open the OS's exit dialog, turn the microphone on
 // and off, and hear gestures, sound and the glasses' state. EvenGlasses is the real thing (the Even app's bridge); FakeGlasses (fake.ts) draws in the page,
 // for tests and the browser preview.
 import {
@@ -6,7 +6,9 @@ import {
   type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk'
 import { toGesture, type Gesture } from './input'
-import { clip, HEAD, HEAD_MAX, rebuildPage, sameLayout, startPage, TEXT, TEXT_BUILD_MAX, TEXT_UPDATE_MAX, type Page } from './layout'
+import {
+  bytes, clip, FOOT, HEAD, oneLine, rebuildPage, sameLayout, startPage, TEXT, TEXT_BUILD_MAX, TEXT_UPDATE_MAX, type Page,
+} from './layout'
 
 export type Status = { connected: boolean; wearing: boolean | null; battery: number | null }
 
@@ -18,6 +20,8 @@ export interface Glasses {
   show(page: Page, fresh: boolean): Promise<void>
   /** Change only the top line. */
   head(text: string): Promise<void>
+  /** Change only the bottom line. */
+  foot(text: string): Promise<void>
   /** Draw the page again from nothing (after the glasses reconnect). */
   redraw(): Promise<void>
   /** The OS's "exit the app?" dialog (what a double tap on the first screen must open). */
@@ -92,10 +96,20 @@ export class EvenGlasses implements Glasses {
   head(text: string): Promise<void> {
     return this.queue.run(async () => {
       if (!this.page || !this.started) return
-      const t = clip(text, HEAD_MAX)
-      if (t === clip(this.page.head, HEAD_MAX)) return
-      await this.update(HEAD, t)
+      const t = oneLine(text)
+      if (t === oneLine(this.page.head)) return
+      await this.update(HEAD, t || ' ')
       this.page = { ...this.page, head: text }
+    })
+  }
+
+  foot(text: string): Promise<void> {
+    return this.queue.run(async () => {
+      if (!this.page || !this.started) return
+      const t = oneLine(text)
+      if (t === oneLine(this.page.foot)) return
+      await this.update(FOOT, t || ' ')
+      this.page = { ...this.page, foot: text }
     })
   }
 
@@ -154,7 +168,8 @@ export class EvenGlasses implements Glasses {
       this.started = true
       await this.rest(page)
     } else if (prev && !fresh && sameLayout(prev, page)) {
-      if (clip(prev.head, HEAD_MAX) !== clip(page.head, HEAD_MAX)) await this.update(HEAD, clip(page.head, HEAD_MAX))
+      if (oneLine(prev.head) !== oneLine(page.head)) await this.update(HEAD, oneLine(page.head) || ' ')
+      if (oneLine(prev.foot) !== oneLine(page.foot)) await this.update(FOOT, oneLine(page.foot) || ' ')
       if (page.body.kind === 'text' && prev.body.kind === 'text' && prev.body.text !== page.body.text) {
         await this.update(TEXT, clip(page.body.text || ' ', TEXT_UPDATE_MAX))
       }
@@ -170,7 +185,7 @@ export class EvenGlasses implements Glasses {
 
   /** A text longer than a page build takes: the whole of it (to TEXT_UPDATE_MAX) in an update right after. */
   private async rest(page: Page): Promise<void> {
-    if (page.body.kind === 'text' && page.body.text.length > TEXT_BUILD_MAX) {
+    if (page.body.kind === 'text' && bytes(page.body.text) > TEXT_BUILD_MAX) {
       await this.update(TEXT, clip(page.body.text, TEXT_UPDATE_MAX))
     }
   }

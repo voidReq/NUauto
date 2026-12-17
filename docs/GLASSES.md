@@ -51,9 +51,11 @@ INSTALL (after the merge, once the homelab runs it)
 - A new upload is needed only when glasses/ changes; screens and rules come from the homelab. 0.2.0 (voice answers) is
   one: it adds the microphone permission (the Even app may ask you to allow it) and protocol 2 (an older app on a newer
   homelab says "update app" and is offered no voice). 0.3.0 is one: it keeps the widget's token for the widget, and
-  carries the widget when the build found the homelab's HTTPS address (its key carries over: no pairing again).
+  carries the widget when the build found the homelab's HTTPS address (its key carries over: no pairing again). 0.4.0
+  is one: boxes, the bottom line, icons and the font's symbols (DISPLAY; protocol 3: an older app keeps plain ASCII and
+  says "update app").
 
-GESTURES (the R1 ring or the temples)
+GESTURES (the R1 ring or the temples; every screen's bottom line says what they do there: DISPLAY)
   swipe down / up    a list: moves the highlight. A text: the next screen / the one before (a long text shows a screen
                      at a time, "page 2/5" on its last line). A review card: past its last screen, the next job; up from
                      its first, the job before.
@@ -69,11 +71,12 @@ GESTURES (the R1 ring or the temples)
   first line, so a stray tap does nothing.
 
 SCREENS
-- Home: the top line "NUauto | 7/11 wk | 52/99" (this week's count, the total); Waiting on you (n) first, Review co-ops,
+- Home: the top line "NUauto · 7/11 wk · 52/99" (this week's count, the total); Waiting on you (n) first, Review co-ops,
   Review internships, Start an assistant (n ready; with the homelab's assistant on), Apply run (while one runs), Today,
   Refresh.
-- The top line of any screen starts with "! 2 waiting" when something waits on you (not on the waiting screens), with
+- The top line of any screen starts with "● 2 waiting" when something waits on you (not on the waiting screens), with
   "offline" when the last read failed (the screen may be old), with "update app" when the homelab is newer.
+- A list's lines start with an icon (DISPLAY); a card starts with the company and title over a line across it.
 - Review: a card a job (company, title, pay, place, match, closes, why; then the posting, about three screens), read 25
   at a time, the next ones before the end. Approve / Not for me act at once (the top line says so; Undo for a minute in
   the actions). Skip; Details (the whole posting, up to 4000 characters).
@@ -197,20 +200,45 @@ WHAT IT DOES WHEN THINGS GO WRONG
 - A page reload while the glasses keep NUauto's page: drawn over it (the glasses refuse a second first page).
 - A touch the glasses report twice (some come both ways): the same gesture within 300 ms counts once.
 
-DISPLAY (Even's simulator; the glasses' own may differ: WHAT IS PROVEN)
-- 576 x 288, 16 greens, one font; the homelab sends plain ASCII only. The top line: one text box (56 characters); the
-  body: a text box or a list.
-- A text box takes 999 bytes when a page is built; the simulator also kept an update to 999 (Even's docs say 2000).
-- A list: 20 lines of 63 bytes, centered in its box (the app makes the box as tall as its lines, 40 px each).
+DISPLAY (Even's simulator; the glasses' own may differ: WHAT IS PROVEN. 2026-12-17, my request: "we're not limited to
+ascii on this display, and it would be nice to have some boxes/clear formatting, including for button actions")
+- 576 x 288, 16 greens, one font. A page is three boxes (glasses/src/layout.ts containers; the containers' own rounded
+  borders): the top line (36 px), the body (208 px: a text in a brighter box, 7 lines; a list without one: its highlight
+  is its own box) and the bottom line (36 px), 4 px apart.
+- The bottom line says what each gesture does on that screen (app.ts footText): ▲▼ swipe, ● tap, ●● double tap, ■ hold.
+  A list: "▲▼ move   ● tap: choose   ●● back" (the first screen: "●● exit"; a list of actions: "●● close"). A text:
+  where you are when it has more than one screen ("▼ more 2/5", "▲ 5/5"; a review card's last: "▼ next job"; a Submit
+  not read to its end yet: "▼ read on 1/3"), then "■ hold 1 s: approve the submit" once a hold works (or "■ hold:
+  talk"), "● tap: actions", "●● back". While you hold: "Keep holding..." / "Let go now: approve".
+- Icons (app.ts itemIcon; the homelab may send its own: an item's "icon"): ▶ opens a screen, ● does something (asks
+  Yes / No first when it has consequences), ◀ back / close / No, ▼ the next card, ♪ talk, ○ Refresh; the homelab's: ★
+  Approve and Review and approve submit, ○ Not for me and Decline, ⓘ Details, ◆ Waiting on you, ■ Stop. A Yes / No:
+  "◀ No, go back" first, "√ Yes: ...". Undo: ◁.
+- Text (glasses.py, for an app from protocol 3): a middle dot between facts ("$32/h · Boston, MA"), • for a list's
+  points, a line across a card under its company and title (and under a session's, and between a Submit's what / where
+  and its list), accented letters as they are, the font's "…" when a text is cut. An older app still gets plain ASCII.
+- Limits are UTF-8 bytes, and a page over any of them is refused whole (seen in the simulator: a 77-byte list line, a
+  1180-byte text): a text box takes 999 bytes when a page is built (the simulator also kept an update to 999; Even's
+  docs say 2000), a list 20 lines of 63 bytes. A symbol takes 3 bytes, an accented letter 2: both sides count bytes
+  (glasses.py clip / size, layout.ts clip / bytes). The homelab keeps a list's label to 58 (the app puts an icon and a
+  space before it).
+- A list line is cut where it would run past its box (about 553 px in the simulator; the app cuts at 536 px and ends it
+  with "…"); the top and bottom lines at 560 px.
 - A text scrolls one line a swipe, with no event until you push past its end (SCROLL_BOTTOM) or top. So the app shows a
-  long text a screen at a time (layout.pages: 7 lines and "page n/m"; the body shows 9, one is spare), wrapped as the
-  glasses wrap (THE FONT), each screen replaced in place (no flicker).
+  long text a screen at a time (layout.pages: 7 lines; the simulator showed an 8th only with a scroll bar), wrapped as
+  the glasses wrap (THE FONT), each screen replaced in place (no flicker).
 
-THE FONT (measured in the simulator; glasses/src/layout.ts WIDTHS)
+THE FONT (measured in the simulator; glasses/src/layout.ts WIDTHS, glasses.py GLYPHS)
 - Proportional, 27 px lines. Widths in px: M W m 16, w & 15, % # 14, A V X Y 13, other capitals 10-12, digits 12 (1: 7,
   2: 11), most lowercase 10-11 (r f 7, t 6, i j 5, l 4), space 5, punctuation 4-6.
-- Lines wrap at words near 555 px; the app wraps at 554 (the widest line seen fitting). Its widths matched the
-  simulator's within a pixel on every line checked.
+- Lines wrap at words near 555 px; the app wraps at 554 (the widest line seen fitting; the box's border took nothing
+  from it there). Its widths matched the simulator's within a pixel on every line checked.
+- Beyond ASCII it draws: box lines (─ ━ │ ┃ ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼ ┏ ┓ ┗ ┛ ╭ ╮ ╯ ╰ ═: 20 px, and ─ ━ join into one line),
+  ▶ ◀ ▲ ▼ ▷ ◁ △ ▽ ● ○ ◎ ◆ ◇ ■ □ ▣ ★ ☆ ♥ ♪ ⓘ ⇒ (20 px), → ← (17), ↑ ↓ (14), — – (15), … × (10), • (9), √ (9), › ‹
+  (8), « » (12), · (5), ° € £ ™ © ® ½ ¼ ¾ § ¶ ¿ ¡ ² ³, and Latin letters with their accents (À-ſ: an accented letter as
+  wide as its own). Not drawn (left blank: Even's placeholder): ✓ ✔ ✗ ✘ ✕, ► ◄ ▸, ▪ ▫ ◦, the other double box lines
+  (║ ╔ ╗ ╚ ╝ ╠ ╣), ⚠ ☐ ☑ ⏎ ↩ ↻ ⟨ ⟩, µ and the spacing accents. Curly quotes are drawn, but small: the homelab sends
+  ASCII's. A character the app has not measured counts 20 px (never narrower than drawn).
 
 EVENTS (what the simulator sent, with the real SDK; glasses/src/input.ts reads them)
 - A list tap: listEvent with only the line's index (none for the first line: protobuf leaves 0 out), no name.
@@ -244,9 +272,11 @@ PROTOCOL (homelab <-> app; glasses.py's docstring has every field)
   early build's X-EvenHub-Device-SN) -> {notification: {available, id, title, description} | null}.
 - Through Tailscale HTTPS the glasses' routes also take the homelab's Tailscale name as Host (glasses.host_ok); the
   127.0.0.1 listener serves nothing else.
-- Every screen fits the glasses (20 items of 60 characters; cards 990 characters, other texts 4000); version is a hash:
-  unchanged = nothing drawn again. PROTOCOL = 2 on both sides (2: voice); a newer homelab says "update app", and voice
-  goes only to an app that reads with v=2 or later.
+- Every screen fits the glasses (20 items of 58 bytes; cards 990 bytes, other texts 4000); version is a hash: unchanged =
+  nothing drawn again. An item may carry "icon" (one symbol of GLYPHS). PROTOCOL = 3 on both sides (2: voice; 3: text
+  in the glasses' font and icons); a newer homelab says "update app", voice goes only to an app that reads with v=2 or
+  later, and more than ASCII only to one with v=3 or later (glasses.UNICODE_PROTOCOL: the mode is per read, so the
+  widget, notifications and toasts stay ASCII).
 
 COMMANDS
   nuauto glasses pair [<name>]     a pairing code (the laptop asks the homelab over ssh)
@@ -283,7 +313,8 @@ FOR AGENTS
 WHAT IS PROVEN FOR REAL, and what is not yet: docs/STATUS.md (my local log). Not yet on the glasses: plain http to the
 homelab's Tailscale address from an installed build (if refused: Tailscale HTTPS for the homelab, and the page accepting
 that Host), the exit dialog, which gesture opens Even's menu (it must not be a hold), the ring's scroll steps, the
-999-byte limits, a beta build with the phone locked; voice: the glasses' own microphone (its rate, its sound in a noisy
+999-byte limits, a beta build with the phone locked, the boxes, symbols and widths
+of DISPLAY / THE FONT on the glasses' own font (measured in the simulator only); voice: the glasses' own microphone (its rate, its sound in a noisy
 room), the permission prompt, a hold of many seconds on the ring, Whisper's times on the homelab itself; the widget on
 the Dashboard (its look: the boxes' sizes are guesses from the font), the token from the app's storage reaching it,
 notifications (Even app 2.5.0+), Tailscale HTTPS for the homelab, Start an assistant on the homelab.
