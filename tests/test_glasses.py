@@ -335,7 +335,9 @@ try:
     assert act({"do": "start", "tab": tab, "row": int(row)}, expect=409)["error"].startswith("Not started: ")
     running_row = next(k for k, r in queued["rows"].items() if r.get("group") == "running")
     assert [a["label"] for a in screen(f"start/{running_row}")["actions"]] == ["Waiting on you", "Back"]
-    assert "DO IT ON THE LAPTOP" in why["text"] and "Helix Semiconductor" in why["text"]   # (each group, with why)
+    laptop_row = next(k for k, r in queued["rows"].items() if r.get("group") == "laptop")   # (the demo has one)
+    assert "DO IT ON THE LAPTOP" not in why["text"] and "Helix Semiconductor" not in why["text"], why["text"]
+    assert screen(f"start/{laptop_row}")["title"] == "Ended"                    # (the laptop's: never on the glasses)
     assert act({"do": "start", "tab": "nope", "row": 3}, expect=409)["error"] == "Unknown row."
     assert screen("start/other-99999")["title"] == "Ended"                      # (not in the queue)
     assert request("GET", "/api/glasses/screen?id=start/x-1", headers=bearer(KEY))[0] == 404
@@ -488,7 +490,7 @@ fake = types.SimpleNamespace(REMOTE=True, Refused=Refused, NotFound=LookupError,
                              _queue={"data": QUEUE, "at": time.time(), "busy": False}, now=time.time,
                              assistants=lambda: {"slots": 3, "sessions": []},
                              remote_assist_start=lambda args: calls.append(args) or {"started": True})
-real_gui, real_assist = glasses._gui, glasses.config.REMOTE_ASSIST
+real_gui, real_assist, real_coops = glasses._gui, glasses.config.REMOTE_ASSIST, glasses.config.coop_updates
 glasses._gui, glasses.config.REMOTE_ASSIST = (lambda: fake), True
 try:
     lst = glasses.start_list()
@@ -516,10 +518,30 @@ try:
     assert glasses.queue_soon() is QUEUE and glasses.queue_soon(read=False) is QUEUE      # (fresh: nothing read)
     fake._queue["at"] = time.time() - glasses.WIDGET_QUEUE_S - 1
     assert glasses.queue_soon(glasses.WIDGET_QUEUE_S, read=False) is None                    # (the widget: too old)
+
+    # what the glasses show (glasses.offered): never the laptop's rows; no NUworks (co-op) rows while co-op updates are off
+    QUEUE["rows"].update({
+        "jobs-3": {"group": "ready", "text": "company site still owed: start it yourself", "start": True, "order": 2,
+                   "company": "Ridge Analytics", "title": "Data Co-op"},
+        "other-9": {"group": "laptop", "text": "a SmartRecruiters job (captchas)", "start": False, "order": 3,
+                    "company": "Helix Semiconductor", "title": "Chip Design Intern"}})
+    QUEUE["groups"].append({"key": "laptop", "title": "Do it on the laptop", "what": "the homelab's browser was refused"})
+    fake._queue["at"] = time.time()
+    glasses.config.coop_updates = lambda: True
+    assert [i["go"] for i in glasses.start_list()["items"]] == ["start/other-4", "start/jobs-3", "start/why"]
+    assert "Helix" not in glasses.start_why()["text"] and glasses.start_row("other-9")["title"] == "Ended"
+    assert glasses.ready_count(QUEUE) == 2 and glasses.ready_count(None) is None
+    glasses.config.coop_updates = lambda: False
+    assert glasses.start_list()["items"] == [{"label": "Acme Robotics: Embedded Software Intern", "go": "start/other-4"}]
+    assert glasses.ready_count(QUEUE) == 1 and glasses.start_row("jobs-3")["title"] == "Ended"
+    assert glasses.start_why()["text"] == "Every row can start now.", glasses.start_why()["text"]
+    QUEUE["rows"] = {k: r for k, r in QUEUE["rows"].items() if k != "other-4"}
+    empty = glasses.start_list()
+    assert empty["kind"] == "text" and empty["text"].endswith("(Co-op updates are off: NUworks rows aren't listed.)")
     glasses.config.REMOTE_ASSIST = False
     assert "is off" in glasses.start_list()["text"]
 finally:
-    glasses._gui, glasses.config.REMOTE_ASSIST = real_gui, real_assist
+    glasses._gui, glasses.config.REMOTE_ASSIST, glasses.config.coop_updates = real_gui, real_assist, real_coops
 
 # ---- the Host through Tailscale HTTPS (`tailscale serve`): this machine's own Tailscale name, port 443 or none
 assert glasses.host_ok("nuauto.tail1234.ts.net", "nuauto.tail1234.ts.net")
