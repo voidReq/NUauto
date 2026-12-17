@@ -3,7 +3,8 @@
 Starts the demo homelab page (`nuauto gui --demo --remote --no-open`: the same server as the homelab's, on demo data with
 made-up assistant sessions) and checks: the glasses' own key (a Bearer header, kind "glasses") is the only way in, and
 works nowhere else; CORS on these routes only; the one-time codes and their try limit; every screen within the glasses'
-limits (20 items of 60 characters, cards to 990 characters and texts to 4000, plain ASCII); approve and undo from a review card; the assistant
+limits (20 items of 58 bytes, cards to 990 bytes and texts to 4000; plain ASCII for an app before protocol 3, what the
+glasses' font draws for a newer one: its symbols, a rule on cards, icons); approve and undo from a review card; the assistant
 sessions (approving a Submit takes the plugin's hold and the approval's id); voice answers (a clip in, the reply screen
 out, Send only by its id; the demo's fake Whisper); starting an assistant (the queue, Start now's refusals; its taps in process); the Dashboard widget (its
 own token, read-only) and notifications (Even's recipient id, linked by the widget; one at a time, taken ones not
@@ -67,7 +68,7 @@ def screen(sid, key=None, expect=200, after=None, v=None):
     out = json.loads(data)
     if status == 200:
         assert headers.get("access-control-allow-origin") == APP_ORIGIN and "access-control-allow-credentials" not in headers
-        fits(out)
+        fits(out, uni=(v or 1) >= glasses.UNICODE_PROTOCOL)
     return out
 
 
@@ -81,23 +82,50 @@ def plain(s):
     return all(c == "\n" or " " <= c <= "~" for c in s)
 
 
-def fits(s):
-    """Within what the glasses take, in what their font draws."""
+def drawn(s):
+    """In what the glasses' font draws (glasses.GLYPHS: measured in Even's simulator), past ASCII."""
+    return all(c == "\n" or " " <= c <= "~" or c in glasses.GLYPHS or "\u00c0" <= c <= "\u017f" for c in s)
+
+
+def size(s):
+    return len(s.encode())
+
+
+def fits(s, uni=False):
+    """Within what the glasses take (UTF-8 bytes), in what their font draws (an app before protocol 3: plain ASCII)."""
+    ok = drawn if uni else plain
     assert s["protocol"] == glasses.PROTOCOL and len(s["version"]) == 16 and s["kind"] in ("menu", "deck", "text"), s
-    assert len(s["title"]) <= glasses.TITLE_MAX and plain(s["title"]), s["title"]
+    assert size(s["title"]) <= glasses.TITLE_MAX and ok(s["title"]), s["title"]
     lists = [s.get("items") or [], s.get("actions") or []] + [c["actions"] for c in s.get("cards") or []]
     for items in lists:
         labels = [i["label"] for i in items]
         assert len(labels) <= glasses.LIST_MAX and len(set(labels)) == len(labels), labels   # (a choice comes back by label)
-        assert all(0 < len(x) <= glasses.ITEM_MAX and plain(x) for x in labels), labels
+        assert all(0 < size(x) <= glasses.ITEM_MAX and ok(x) for x in labels), labels
         assert all(sum(k in i for k in ("go", "act", "local", "voice")) == 1 for i in items), items
+        assert all(i["icon"] in glasses.GLYPHS for i in items if "icon" in i), items      # (one symbol the font draws)
     assert not (s.get("talk") and s.get("hold")), s                             # (a hold either talks or approves)
-    assert len(s.get("text") or "") <= glasses.TEXT_LONG and plain(s.get("text") or ""), s.get("text")
+    assert size(s.get("text") or "") <= glasses.TEXT_LONG and ok(s.get("text") or ""), s.get("text")
     for c in s.get("cards") or []:
-        assert len(c["text"]) <= glasses.TEXT_MAX and plain(c["text"]) and len(c["title"]) <= glasses.TITLE_MAX, c
+        assert size(c["text"]) <= glasses.TEXT_MAX and ok(c["text"]) and size(c["title"]) <= glasses.TITLE_MAX, c
     a = s.get("attention")
-    assert a is None or (a["count"] > 0 and plain(a["text"])), a
+    assert a is None or (a["count"] > 0 and ok(a["text"])), a
     assert isinstance(s["poll"], int) and s["poll"] >= 0
+
+
+# ---- text the glasses draw: an app from protocol 3 gets the font's symbols and accented letters (bytes counted); an
+# older one plain ASCII
+assert glasses.glyphs("Caf\u00e9 \u2014 5 \u2022 ok \u2713 \U0001F600") == "Cafe - 5 - ok v"
+token = glasses._UNICODE.set(True)
+try:
+    assert glasses.glyphs("Caf\u00e9 \u2014 5 \u2022 ok \u2713 \U0001F600 \u201cq\u201d") == \
+        "Caf\u00e9 \u2014 5 \u2022 ok v \"q\""                     # (no check mark in the font: v; emoji go)
+    assert glasses.glyphs("Cafe\u0301") == "Caf\u00e9"                          # (an accent apart: one letter)
+    c = glasses.clip("\u25cf " * 40, 20)
+    assert size(c) <= 20 and c.endswith("\u2026"), c
+    assert glasses.line("x" * 80) == "x" * 55 + "\u2026" and size(glasses.line("x" * 80)) == glasses.ITEM_MAX
+finally:
+    glasses._UNICODE.reset(token)
+assert glasses.clip("x" * 80, 20) == "x" * 17 + "..."                          # (ASCII again: the mode is per read)
 
 
 def eventually(check, what, seconds=60):
@@ -194,6 +222,17 @@ try:
     assert screen("ping")["attention"] == home["attention"]
     today = screen("today")
     assert today["kind"] == "text" and "This week:" in today["text"] and today["actions"] == [{"label": "Back", "local": "back"}]
+    # the newer app (protocol 3): the same screens, in the glasses' font: dots between facts, icons, a rule on cards
+    home3 = screen("home", v=3)
+    assert home3["title"].startswith("NUauto \u00b7 ") and " \u00b7 " in home3["title"][8:], home3["title"]
+    assert home3["items"][0]["icon"] == "\u25c6" and home["items"][0]["icon"] == "\u25c6"   # (an old app ignores it)
+    assert home3["version"] != home["version"]
+    card3 = screen("review/nuworks", v=3)["cards"][0]
+    assert glasses.RULE in card3["text"] and glasses.RULE not in screen("review/nuworks")["cards"][0]["text"]
+    assert [a.get("icon") for a in card3["actions"]] == ["\u2605", "\u25cb", None, "\u24d8", None], card3["actions"]
+    assert glasses.RULE in screen(f"job/{card3['id']}", v=3)["text"]
+    for sid3 in ("today", "waiting", "run", "start"):
+        screen(sid3, v=3)                                                        # (fits: in the font, within the bytes)
 
     # ---- review: cards in batches, approve, undo
     deck = screen("review/nuworks")

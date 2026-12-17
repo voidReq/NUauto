@@ -66,7 +66,9 @@ try:
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
 
         def state():
-            return page.evaluate("window.__glasses.state()")
+            """The fake glasses' state; items: a list's lines without their icons (app.ts itemIcon), lines: as drawn."""
+            st = page.evaluate("window.__glasses.state()")
+            return {**st, "lines": st["items"], "items": [re.sub(r"^\S+ ", "", x) for x in st["items"]]}
 
         def wait_head(text, seconds=15):
             page.wait_for_function("(t) => window.__glasses && window.__glasses.state().head.includes(t)", arg=text,
@@ -79,7 +81,8 @@ try:
 
         def choose(label):
             for _ in range(3):
-                page.wait_for_function("(l) => window.__glasses.state().items.includes(l)", arg=label, timeout=15000)
+                page.wait_for_function("(l) => window.__glasses.state().items.some((x) => x.endsWith(' ' + l))", arg=label,
+                                       timeout=15000)
                 items = state()["items"]
                 target = items.index(label)
                 while state()["selected"] < target:
@@ -105,8 +108,11 @@ try:
         page.fill("#p-name", "Firefox glasses")
         page.click("#p-go")
         page.wait_for_selector("#status:has-text('Paired as \"Firefox glasses\"')")
-        wait_head("NUauto |")
+        wait_head("NUauto \u00b7 ")  # (protocol 3: the font's own dot between the facts)
         assert state()["items"][0].startswith("Waiting on you ("), state()["items"]
+        assert state()["lines"][0].startswith("\u25c6 Waiting on you ("), state()["lines"]  # (the homelab's icon)
+        assert state()["foot"] == "\u25b2\u25bc move   \u25cf tap: choose   \u25cf\u25cf exit", state()["foot"]
+        assert page.inner_text("#m-foot") == state()["foot"]  # (the phone's copy shows the bottom line too)
         assert page.locator("#pair").is_hidden()
         shot(page, "02-home")
 
@@ -117,7 +123,7 @@ try:
         assert card and "match" in card or "Closes" in card or "deadline" in card, card
         shot(page, "03-card")
         press("tap")
-        assert state()["items"][:2] == ["Approve", "Not for me"], state()["items"]
+        assert state()["lines"][:2] == ["\u2605 Approve", "\u25cb Not for me"], state()["lines"]
         shot(page, "04-card-actions")
         press("tap")
         wait_head("Approved: ")
@@ -133,8 +139,8 @@ try:
         rows = json.load(open(os.path.join(DEMO_DIR, "local", "demo_sheet_DEMO-SHEET.json")))["rows"]
         assert not any(r[1] == company and r[3] == "Approved" for r in rows), rows
         press("double")  # (back: home)
-        page.wait_for_function("() => window.__glasses.state().head.startsWith('NUauto |') || "
-                               "window.__glasses.state().head.includes('waiting | NUauto |')")
+        page.wait_for_function("() => window.__glasses.state().head.startsWith('NUauto \u00b7') || "
+                               "window.__glasses.state().head.includes('waiting \u00b7 NUauto \u00b7')")
 
         # ---- Waiting on you > a session > its Submit review: read it to the end, hold, let go
         choose(next(x for x in state()["items"] if x.startswith("Waiting on you")))
@@ -144,17 +150,18 @@ try:
         press("tap")
         choose("Review and approve submit")
         wait_head("Approve submit? Acme Robotics")
-        assert "IT WILL:" in state()["text"] and "page 1/" in state()["text"], state()["text"]
+        assert "IT WILL:" in state()["text"] and state()["foot"].startswith("\u25bc read on 1/"), state()["foot"]
         shot(page, "06-submit")
         press("hold")
         wait_head("Read it all first")
         press("release")
-        for _ in range(40):  # (a screen at a time, to its last: "page n/n")
-            if state()["atEnd"] and re.search(r"page (\d+)/\1:", state()["text"]):
+        for _ in range(40):  # (a screen at a time, to its last: "n/n" in the foot)
+            if state()["atEnd"] and re.search(r"\b(\d+)/\1\b", state()["foot"]):
                 break
             press("down")
         wait_head("Now hold the ring")
         assert "Earliest start date" in state()["text"], state()["text"]  # (the guess, on its last screen)
+        assert "\u25a0 hold 1 s: approve the submit" in state()["foot"], state()["foot"]
         # the phone shows a Hold button too; here the ring: an early let-go approves nothing
         page.evaluate("window.__glasses.press('hold')")
         page.wait_for_timeout(400)

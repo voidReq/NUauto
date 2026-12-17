@@ -16,11 +16,13 @@
   #status { margin: 4px 0 12px; color: var(--dim); min-height: 1.4em; }
   section { background: var(--panel); border-radius: 12px; padding: 12px; margin: 0 0 12px; }
   .glasses { width: 576px; max-width: 100%; aspect-ratio: 2 / 1; background: #000; color: var(--green); border-radius: 8px;
-             font: 15px/1.5 ui-monospace, monospace; padding: 0 6px; overflow: hidden; position: relative; outline: none; }
+             font: 15px/1.5 system-ui, sans-serif; padding: 0; overflow: hidden; position: relative; outline: none;
+             display: flex; flex-direction: column; gap: 4px; }
   .glasses:focus { box-shadow: 0 0 0 2px var(--green); }
-  .g-head { height: 12%; white-space: nowrap; overflow: hidden; opacity: .8; border-bottom: 1px solid #1d3b26; }
-  .g-text { white-space: pre; padding-top: 4px; }
-  .g-list { list-style: none; margin: 4px 0 0; padding: 0; }
+  .g-head, .g-foot { flex: none; white-space: pre; overflow: hidden; opacity: .85; border: 1px solid #1d5b2e; border-radius: 6px;
+                     padding: 0 4px; }
+  .g-text { flex: 1; white-space: pre; padding: 2px 4px; border: 2px solid #2f9a4f; border-radius: 8px; overflow: hidden; }
+  .g-list { flex: 1; list-style: none; margin: 0; padding: 0; overflow: hidden; }
   .g-list li { padding: 0 4px; border: 1px solid transparent; white-space: nowrap; overflow: hidden; }
   .g-list li.sel { border-color: var(--green); border-radius: 4px; }
   .g-exit { position: absolute; inset: 30% 15%; background: #031; border: 1px solid var(--green); display: grid; place-items: center; }
@@ -29,6 +31,7 @@
   .m-body { max-height: 46vh; overflow: auto; border-radius: 8px; background: #0a0f0b; padding: 8px; }
   .m-body .text { white-space: pre-wrap; word-break: break-word; }
   .m-body .item { display: block; width: 100%; text-align: left; margin: 0 0 6px; }
+  .m-foot { color: var(--dim); font-size: 14px; margin-top: 6px; word-break: break-word; white-space: pre-wrap; }
   .m-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
   button { font: inherit; color: var(--text); background: #1d2a21; border: 1px solid #2f4536; border-radius: 10px; padding: 10px 8px; }
   button:disabled { opacity: .45; }
@@ -70,6 +73,7 @@
   <section id="mirror" aria-label="What the glasses show">
     <div id="m-head" class="m-head"></div>
     <div id="m-body" class="m-body"></div>
+    <div id="m-foot" class="m-foot"></div>
     <div class="m-buttons">
       <button id="b-up" type="button">Up</button>
       <button id="b-tap" type="button">Tap</button>

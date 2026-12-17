@@ -5,7 +5,7 @@ import { ApiError } from './api'
 import type { App, View } from './app'
 import type { Status } from './glasses'
 import type { Gesture } from './input'
-import { clip, HEAD_MAX, listItems } from './layout'
+import { listItems, oneLine } from './layout'
 import { PROTOCOL } from './protocol'
 import { BASE, normBase, type Store } from './store'
 
@@ -70,7 +70,8 @@ export class Phone {
   /** The app changed: draw its page and state. */
   view(v: View): void {
     this.lastView = v
-    $('m-head').textContent = clip(v.page.head, HEAD_MAX)
+    $('m-head').textContent = oneLine(v.page.head)
+    $('m-foot').textContent = oneLine(v.page.foot)
     const body = $('m-body')
     const b = v.page.body
     if (b.kind === 'list') {

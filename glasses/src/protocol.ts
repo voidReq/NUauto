@@ -1,7 +1,8 @@
 // What NUauto's homelab page sends the glasses (src/nuauto/glasses.py builds it; docs/GLASSES.md). The server owns every
 // word on screen; this app only draws it and sends back what you chose.
 
-export const PROTOCOL = 2 // 2: voice answers (talk, voice items, reply screens). Sent with every read (v=).
+export const PROTOCOL = 3 // 2: voice answers (talk, voice items, reply screens); 3: text in the glasses' font (more than
+//                           ASCII: docs/GLASSES.md, THE FONT) and items' icons. Sent with every read (v=).
 
 export type Act = { do: string; [key: string]: unknown }
 
@@ -17,6 +18,7 @@ export type Item = {
   local?: 'next' | 'back' | 'close' | 'cancel' | 'resend' // the next card / back one screen / close the deck / not this
   //                                                           (a Yes / No) / the clip not sent, again
   voice?: Talk // start talking (a tap stops), for this session
+  icon?: string // what the line starts with (else one for what choosing it does: app.ts itemIcon)
 }
 
 export type Card = { id: string; title: string; text: string; actions: Item[] }

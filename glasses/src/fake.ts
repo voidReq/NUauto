@@ -9,7 +9,7 @@
 import type { Glasses, Status } from './glasses'
 import { toGesture, type Gesture } from './input'
 import {
-  clip, HEAD_MAX, LIST, listItems, sameLayout, SCREEN_LINES, TEXT, TEXT_BUILD_MAX, TEXT_UPDATE_MAX, wrap, type Page,
+  bytes, clip, LIST, listItems, oneLine, sameLayout, SCREEN_LINES, TEXT, TEXT_BUILD_MAX, TEXT_UPDATE_MAX, wrap, type Page,
 } from './layout'
 
 export type Press = 'tap' | 'double' | 'up' | 'down' | 'hold' | 'release'
@@ -19,7 +19,7 @@ export class FakeGlasses implements Glasses {
   selected = 0
   offset = 0 // first text line shown
   exitDialog = false
-  calls: string[] = [] // what reached the "firmware": create, rebuild, head, body
+  calls: string[] = [] // what reached the "firmware": create, rebuild, head, body, foot
   dupes = false // also send each touch a second time, the other way, as the glasses may
   names = false // list taps also carry the line's text (currentSelectItemName)
   micOpen = false
@@ -39,7 +39,8 @@ export class FakeGlasses implements Glasses {
       this.calls.push('create')
       this.reset()
     } else if (prev && !fresh && sameLayout(prev, page)) {
-      if (clip(prev.head, HEAD_MAX) !== clip(page.head, HEAD_MAX)) this.calls.push('head')
+      if (oneLine(prev.head) !== oneLine(page.head)) this.calls.push('head')
+      if (oneLine(prev.foot) !== oneLine(page.foot)) this.calls.push('foot')
       if (prev.body.kind === 'text' && page.body.kind === 'text' && prev.body.text !== page.body.text) this.calls.push('body')
     } else {
       this.calls.push('rebuild')
@@ -51,9 +52,16 @@ export class FakeGlasses implements Glasses {
   }
 
   async head(text: string): Promise<void> {
-    if (!this.page || clip(text, HEAD_MAX) === clip(this.page.head, HEAD_MAX)) return
+    if (!this.page || oneLine(text) === oneLine(this.page.head)) return
     this.calls.push('head')
     this.page = { ...this.page, head: text }
+    this.draw()
+  }
+
+  async foot(text: string): Promise<void> {
+    if (!this.page || oneLine(text) === oneLine(this.page.foot)) return
+    this.calls.push('foot')
+    this.page = { ...this.page, foot: text }
     this.draw()
   }
 
@@ -170,7 +178,8 @@ export class FakeGlasses implements Glasses {
   state() {
     const body = this.page?.body
     return {
-      head: clip(this.page?.head ?? '', HEAD_MAX),
+      head: oneLine(this.page?.head ?? ''),
+      foot: oneLine(this.page?.foot ?? ''),
       kind: body?.kind ?? null,
       items: body?.kind === 'list' ? listItems(body.items) : [],
       selected: this.selected,
@@ -199,7 +208,7 @@ export class FakeGlasses implements Glasses {
     const b = this.page?.body
     if (b?.kind !== 'text') return ''
     // (a build takes TEXT_BUILD_MAX; the app's update right after brings the rest, to TEXT_UPDATE_MAX)
-    return clip(b.text || ' ', b.text.length > TEXT_BUILD_MAX ? TEXT_UPDATE_MAX : TEXT_BUILD_MAX)
+    return clip(b.text || ' ', bytes(b.text) > TEXT_BUILD_MAX ? TEXT_UPDATE_MAX : TEXT_BUILD_MAX)
   }
 
   private lines(): string[] {
@@ -212,7 +221,7 @@ export class FakeGlasses implements Glasses {
     el.replaceChildren()
     const head = document.createElement('div')
     head.className = 'g-head'
-    head.textContent = clip(this.page.head, HEAD_MAX)
+    head.textContent = oneLine(this.page.head)
     el.append(head)
     const b = this.page.body
     if (b.kind === 'list') {
@@ -231,6 +240,10 @@ export class FakeGlasses implements Glasses {
       pre.textContent = this.lines().slice(this.offset, this.offset + SCREEN_LINES).join('\n')
       el.append(pre)
     }
+    const foot = document.createElement('div')
+    foot.className = 'g-foot'
+    foot.textContent = oneLine(this.page.foot)
+    el.append(foot)
     if (this.micOpen) {
       const m = document.createElement('div')
       m.className = 'g-mic'

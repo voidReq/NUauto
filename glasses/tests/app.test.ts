@@ -45,7 +45,7 @@ class Homelab {
   next: Reply[] = [] // the next replies, before anything else (not the widget's)
   attention: Screen['attention'] = null
   screens: Record<string, Screen> = {
-    home: scr('home', { title: 'NUauto | 5/11 wk | 7/99', kind: 'menu', poll: 20, items: [
+    home: scr('home', { title: 'NUauto · 5/11 wk · 7/99', kind: 'menu', poll: 20, items: [
       { label: 'Waiting on you (1)', go: 'waiting' }, { label: 'Review co-ops (3)', go: 'review/nuworks' },
       { label: 'Today', go: 'today' }, { label: 'Refresh', act: { do: 'refresh' } }] }),
     today: scr('today', { title: 'Today', text: 'This week: 5 of 11 sent', actions: [{ label: 'Back', local: 'back' }], poll: 60 }),
@@ -136,7 +136,11 @@ let store: MemStore
 let app: App
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
-const state = () => glasses.state()
+// (items: a list's lines without their icons, app.itemIcon, as the tests name them; lines: as drawn)
+const state = () => {
+  const s = glasses.state()
+  return { ...s, lines: s.items, items: s.items.map((x) => x.replace(/^\S+ /, '')) }
+}
 async function press(...keys: ('tap' | 'double' | 'up' | 'down' | 'hold' | 'release')[]) {
   for (const k of keys) {
     glasses.press(k)
@@ -241,10 +245,12 @@ describe('review cards', () => {
     await choose('Review co-ops (3)')
     await press('down')
     expect(state().head).toBe('Review co-ops 2/3')
-    expect(state().text).toMatch(/^Guess 1: .*\npage 1\/\d+: swipe down for more$/s)
-    const n = Number(/page 1\/(\d+)/.exec(state().text)![1])
+    expect(state().text).toMatch(/^Guess 1: /)
+    expect(state().foot).toMatch(/^▼ more 1\/\d+   ● tap: actions   ●● back$/)
+    const n = Number(/1\/(\d+)/.exec(state().foot)![1])
     for (let i = 2; i <= n; i++) await press('down')
-    expect(state().text).toMatch(new RegExp(`Guess 40: .*\npage ${n}/${n}: swipe down for the next job$`, 's'))
+    expect(state().text).toMatch(/Guess 40: /)
+    expect(state().foot).toBe(`▼ next job (${n}/${n})   ● tap: actions   ●● back`)
     await press('down')
     expect(state().text).toContain('Company c3')
     await press('up')
@@ -305,6 +311,49 @@ describe('review cards', () => {
   })
 })
 
+describe('icons and the bottom line', () => {
+  it("a list's lines start with an icon for what they do; the foot says what each gesture does", async () => {
+    await boot()
+    expect(state().lines).toEqual(['▶ Waiting on you (1)', '▶ Review co-ops (3)', '▶ Today', '○ Refresh'])
+    expect(state().foot).toBe('▲▼ move   ● tap: choose   ●● exit') // (the first screen: a double tap exits)
+    await choose('Review co-ops (3)')
+    expect(state().foot).toBe('▼ next job   ● tap: actions   ●● back')
+    await press('tap')
+    expect(state().lines).toEqual(['● Approve', '● Not for me', '▼ Skip for now', '▶ Details', '◀ Back to the list'])
+    expect(state().foot).toBe('▲▼ move   ● tap: choose   ●● close')
+    await press('double')
+    await press('double')
+    const home = lab.screens.home
+    lab.screens.home = { ...home, version: 'v2', items: [{ label: 'Approve it', act: { do: 'x' }, icon: '★' }, ...home.items!] }
+    await app.refresh()
+    await settle()
+    expect(state().lines[0]).toBe('★ Approve it') // (the homelab's own icon)
+    await vi.advanceTimersByTimeAsync(2000) // (a list a read redrew takes no tap for a moment)
+    await choose('Waiting on you (1)')
+    await choose('Acme: approve submit?')
+    await press('tap')
+    await choose('End: not submitted')
+    expect(state().lines).toEqual(['◀ No, go back', '√ Yes: End: not submitted'])
+    expect(state().foot).toBe('▲▼ move   ● tap: choose   ●● go back')
+  })
+
+  it('the hold says so in the foot while you hold', async () => {
+    await boot()
+    const s = lab.screens['submit/1/abcdef0123456789']
+    lab.screens['submit/1/abcdef0123456789'] = { ...s, text: 'IT WILL: click Submit', version: 'v2' }
+    await choose('Waiting on you (1)')
+    await choose('Acme: approve submit?')
+    await press('tap')
+    await choose('Review and approve submit')
+    expect(state().foot).toBe('■ hold 1 s: approve the submit   ● tap: actions   ●● back')
+    glasses.press('hold')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(state().foot).toBe('Keep holding...   any other touch: not approved')
+    await vi.advanceTimersByTimeAsync(HOLD_MS)
+    expect(state().foot).toBe('Let go now: approve')
+  })
+})
+
 describe('approving a Submit', () => {
   beforeEach(async () => {
     await boot()
@@ -314,8 +363,8 @@ describe('approving a Submit', () => {
     await choose('Review and approve submit')
   })
 
-  const toEnd = async () => { // (a screen at a time, to the last: "page n/n")
-    for (let i = 0; i < 40 && !(state().atEnd && /page (\d+)\/\1:/.test(state().text)); i++) await press('down')
+  const toEnd = async () => { // (a screen at a time, to the last: "n/n" in the foot)
+    for (let i = 0; i < 40 && !(state().atEnd && /\b(\d+)\/\1\b/.test(state().foot)); i++) await press('down')
   }
 
   it('the hold waits until the text was read to its end', async () => {
@@ -361,18 +410,20 @@ describe('approving a Submit', () => {
 
   it('a long text shows a screen at a time: down the next, up the one before; the last one says so', async () => {
     expect(state().text).toMatch(/^IT WILL: click Submit/)
-    expect(state().text).toMatch(/page 1\/\d+: swipe down for more$/)
-    const n = Number(/page 1\/(\d+)/.exec(state().text)![1])
+    expect(state().foot).toMatch(/^▼ read on 1\/\d+   ● tap: actions   ●● back$/) // (no hold until it is read)
+    const n = Number(/1\/(\d+)/.exec(state().foot)![1])
     const calls = state().calls.length
     await press('down')
-    expect(state().text).toMatch(new RegExp(`page 2/${n}: swipe down for more$`))
+    expect(state().foot).toMatch(new RegExp(`^▼ read on 2/${n} `))
     expect(state().calls.slice(calls)).not.toContain('rebuild') // (replaced in place: no flicker)
+    expect(state().calls.slice(calls)).toContain('foot')
     await press('up')
-    expect(state().text).toMatch(/page 1\//)
+    expect(state().foot).toMatch(/^▼ read on 1\//)
     await press('up') // (the first already: nothing)
-    expect(state().text).toMatch(/page 1\//)
+    expect(state().foot).toMatch(/^▼ read on 1\//)
     await toEnd()
-    expect(state().text).toMatch(new RegExp(`Read to here\\? Now hold the ring.\npage ${n}/${n}: end$`))
+    expect(state().text).toMatch(/Read to here\? Now hold the ring.$/)
+    expect(state().foot).toBe(`▲ ${n}/${n}   ■ hold 1 s: approve the submit   ● actions   ●● back`) // (no room for "tap:")
   })
 
   it('a short Submit list (one screen) needs no reading first', async () => {
@@ -449,7 +500,7 @@ describe('reading and drawing', () => {
     await choose('Review co-ops (3)')
     lab.attention = { count: 2, text: 'Acme: approve submit?' }
     await vi.advanceTimersByTimeAsync(PING_S * 1000 + 100)
-    expect(state().head).toBe('! 2 waiting | Review co-ops 1/3')
+    expect(state().head).toBe('● 2 waiting · Review co-ops 1/3')
   })
 
   it('offline when opening a screen: says so, tries again by itself, recovers', async () => {
@@ -467,10 +518,10 @@ describe('reading and drawing', () => {
     await boot()
     lab.next.push('offline')
     await vi.advanceTimersByTimeAsync(20_100)
-    expect(state().head).toBe('offline | NUauto | 5/11 wk | 7/99')
+    expect(state().head).toBe('offline · NUauto · 5/11 wk · 7/99')
     expect(state().items[0]).toBe('Waiting on you (1)')
     await vi.advanceTimersByTimeAsync(2100)
-    expect(state().head).toBe('NUauto | 5/11 wk | 7/99')
+    expect(state().head).toBe('NUauto · 5/11 wk · 7/99')
   })
 
   it('a tap that names its line takes that line, wherever it is now', async () => {
@@ -807,7 +858,7 @@ describe('the Dashboard widget', () => {
     await app.start()
     await settle()
     expect(store.data.has(WIDGET)).toBe(false)
-    expect(state().head).toContain('NUauto |')
+    expect(state().head).toContain('NUauto ·')
     refusing.widgetReply = { body: { token: 'wtok-later-0123456789abcdef' } }
     await app.start()
     await settle()
@@ -850,7 +901,7 @@ describe('the Dashboard widget', () => {
     await app.start()
     await settle()
     expect(store.data.get('nuauto.key@https://lab.example.ts.net')).toBe('k1')
-    expect(state().head).toContain('NUauto |')
+    expect(state().head).toContain('NUauto ·')
     expect(lab.widgetAsks).toBe(1)
   })
 })
