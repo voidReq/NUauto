@@ -226,6 +226,37 @@ THE HOMELAB (remote.py, review.py, link.py, screen.py, deploy.py, sync.py; gui.p
   holds only files the agent may read | sync.share, merge_bank, merge_dict, merge_into_file, merge_accounts, notes_files;
   config.settings_lock, jobs.ratings_locked | test_share
 
+THE GLASSES (glasses.py, glasses/ (the Even Hub app); gui.py's /api/glasses/* in REMOTE mode; docs/GLASSES.md)
+- A glasses device is a paired device of its own kind: an 8-character one-time code (10 minutes, once) from `nuauto
+  glasses pair`; CODE_TRIES wrong codes within CODE_WINDOW cancel every open glasses code; a glasses code is never taken
+  by /pair, a page's code never by /api/glasses/pair; only the key's hash is kept | review.make_code, drop_codes,
+  pair(kind), device(kind); glasses.pair | test_glasses
+- Its key (Authorization: Bearer) works only on /api/glasses/* and only for a glasses device; a cookie counts for nothing
+  there, and a glasses key is refused on every other /api | gui.Handler._glasses_authed, _glasses_get, _glasses_post |
+  test_glasses
+- Those routes exist only on the homelab's page (and the demo homelab); its Host check holds; a POST needs X-NUauto: 1
+  and JSON, and its body is capped (4000 bytes to pair, GLASSES_MAX_BODY otherwise); the Origin check is skipped there
+  only (the app's page lives at Even's origin), and CORS answers for those routes only, echoing the Origin, never with
+  credentials; each device's first Origin is logged once | gui.Handler.do_OPTIONS, _send, _glasses_post;
+  glasses.note_origin | test_glasses
+- A glasses key does only what its screens offer, through the page's own functions (gui.review, decide, undo,
+  assistant_post, answer, stop): never Start a run (SAFETY RULES 7), never settings, answers, pairing or typed text |
+  glasses.act, session_act | test_glasses
+- Approving a Submit from the glasses: the guard's own question shown whole (longer than TEXT_LONG: not offered, and the
+  homelab refuses the approve), read to its last screen when it has more than one, then a hold of HOLD_MS that approves
+  only on the let-go after it armed (an early let-go, another touch, or no let-go within HOLD_GIVE_UP_MS approves
+  nothing); sent with held: true and the question's id, then through the page's own checks (a stale id or an ended
+  session is refused) and the guard's own rules | glasses.submit, submit_text, session_act; glasses/src/app.ts startHold,
+  holdGesture, turn, isRead | test_glasses, glasses/tests/app.test.ts, test_glasses_ui
+- An Apply run's question answered from the glasses: only one of the question's own choices (placeholders like
+  "Select" dropped), only while that question is still open; Skip = the run's own skip (Needs Human); Stop = Ctrl+C;
+  Force stop as the page's | glasses.run_choices, run_reply, act (run_answer, run_stop) | test_glasses
+- A tap acts on the line the glasses name (by its place, the only thing they send); a tap within LIST_SETTLE_MS of a read
+  that redrew the list is refused; every action with a consequence asks Yes / No first, "No, go back" first |
+  glasses/src/app.ts pick, choose | glasses/tests/app.test.ts
+- An action is sent once and never retried by the app: after a timeout it reads the screen again to show what happened
+  | glasses/src/app.ts send, actFailed | glasses/tests/app.test.ts
+
 MARK-DONE PAGE (web.py)
 - Every link HMAC-SHA256 signed for one action + row + job | web._sig, web.link, web.Handler._params (hmac.compare_digest) | test_web
 - Tampered row/job/action/signature, odd characters, unknown action: 404 | web.Handler._params | test_web

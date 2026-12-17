@@ -88,6 +88,7 @@ PAIR YOUR PHONE (once per device)
   http://<web_listen_host>:8766/ there (or Add to Home Screen). The laptop's browser: Settings > Homelab > Pair this
   computer (asks the homelab for a one-time link over ssh and opens it: press Pair).
   nuauto review devices / nuauto review unpair <name>|--all     (or Settings > Homelab > Paired devices > Unpair)
+  Glasses (docs/GLASSES.md): `nuauto glasses pair` makes their own kind of code; they show there with a "glasses" chip.
 
 THE QUEUE (remote.py; nuauto-assist.timer every 10 minutes runs `nuauto assist auto`; first it sends the oldest queued
 NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
@@ -223,6 +224,9 @@ HOW THE PAGE IS KEPT YOURS (gui.Handler in REMOTE mode; docs/SAFETY.md)
 - Every POST: X-NUauto: 1 (other sites can't send it without asking first, and the server never says yes), JSON, and a
   matching Origin (Referrer-Policy same-origin: with no-referrer a phone's browser sends "Origin: null" on the pairing
   form). Discord links carry no power by themselves.
+- The glasses' routes (/api/glasses/*, docs/GLASSES.md): a glasses device's key (Authorization: Bearer) instead of the
+  cookie, good only there; X-NUauto: 1 and JSON still, no Origin check (the app's page lives at Even's origin), CORS for
+  those routes only (docs/SAFETY.md, THE GLASSES).
 - Secrets never reach it, as on the laptop (tokens, cookies, the webhook, passwords). It does show what the laptop's
   page shows: your sheet, job data, saved answers, run logs and screenshots, settings: to your paired devices only.
 

@@ -4,6 +4,8 @@
   nuauto gui --demo [--demo-state a,b] [--remote]
                                   everything fake (demo.py) in a temp folder: for trying it out, and for agents;
                                   --remote: as the homelab serves it (pairing, its assistant sessions; prints a pairing link)
+                                  --listen IP (with --remote): this computer's Tailscale address instead of 127.0.0.1
+                                  (`nuauto glasses dev --demo`: the glasses app on your phone, against made-up data)
   nuauto gui --view               READ-ONLY on your real data, for agents (and a quick look): no window, no lock file,
                                   the server refuses every action (see VIEW), answers and run screenshots are hidden
   options: --port N (default: any free port), --no-open (print the URL instead of opening a window),
@@ -18,6 +20,9 @@ How it is safe to run:
 - On the homelab (REMOTE) it listens on web_listen_host:8766 only (the Tailscale IP), and the cookie is a paired
   device's (review.py: `nuauto review pair`); the same Host / X-NUauto / JSON / Origin rules. What needs the laptop
   itself (a login window, a terminal window, a file on it: LAPTOP_ONLY) is refused there and shown as "on your laptop".
+- The glasses app (glasses.py, docs/GLASSES.md; homelab only) is another site: /api/glasses/* take a glasses device's
+  key as "Authorization: Bearer" instead of the cookie (a glasses key works nowhere else), answer CORS for themselves
+  only, and keep the Host / X-NUauto / JSON rules.
 - Long or browser work runs as the same `nuauto ...` commands, one at a time, in child processes (Task). Their
   questions come over answers.JsonIO and show as dialogs; Stop sends SIGINT to the child (the KeyboardInterrupt
   path Ctrl+C takes). If this process dies, the child's stdin closes and it stops the same way. On the homelab a run you
@@ -2789,6 +2794,11 @@ NOT_PAIRED = ("This browser is not paired with NUauto on your homelab. Make a pa
               "which keeps its own cookies: copy the link into your phone's browser (Safari, Chrome) and pair there.")
 
 
+GLASSES_NOT_PAIRED = ("These glasses are not paired with NUauto on your homelab (or were unpaired). On your laptop run "
+                      "`nuauto glasses pair`, then type the code in NUauto's page in the Even app on your phone.")
+GLASSES_MAX_BODY = 64_000  # an action from the glasses is small (a pairing code: smaller still)
+
+
 def pair_page(code):
     return page("Pair this device", "<h1>Pair this device with NUauto?</h1><p class=muted>It can then use NUauto on your "
                 "homelab: review jobs, apply, answer the assistant and approve its Submit. Only pair your own phone or "
@@ -2940,6 +2950,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin" if REMOTE else "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; "
                          "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if self._glasses_path() and self.headers.get("Origin"):
+            # the glasses app is another site (the Even app's page): it may read these answers, and only these. Its key
+            # goes in a header (never a cookie), so nothing here rides on the browser's own credentials.
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Vary", "Origin")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         if self.close_connection:
@@ -2967,6 +2982,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self._authed():
                     return self._send(303, b"", "text/plain", {"Location": "/"})
                 return self._send(200, pair_page(q.get("c", "")), "text/html")
+            if self._glasses_path():  # the glasses app: its own key, its own routes (glasses.py)
+                return self._glasses_get(u.path, q)
             if not self._authed():
                 return self._not_paired()
         elif u.path == "/" and "t" in q:  # the start URL: swap the secret for a cookie, then drop it from the address
@@ -3011,7 +3028,7 @@ class Handler(BaseHTTPRequestHandler):
     MAX_BODY = 2_000_000
     MAX_UPLOAD = 14_000_000  # /api/files: a PDF of up to onboard.MAX_DOCUMENT, in base64
 
-    def _read_body(self):
+    def _read_body(self, limit=None):
         """The request body, read before anything else: a rejected request must not leave it on a kept-alive
         connection, where it would be read as the start of the next request. None if missing or too big."""
         try:
@@ -3019,7 +3036,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = -1
         upload = urlparse(self.path).path == "/api/files" and not REMOTE  # the homelab refuses it anyway
-        if not 0 <= length <= (self.MAX_UPLOAD if upload else self.MAX_BODY):
+        if not 0 <= length <= (limit or (self.MAX_UPLOAD if upload else self.MAX_BODY)):
             self.close_connection = True
             return None
         return self.rfile.read(length)
@@ -3030,6 +3047,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, {"error": msg})
 
     def do_POST(self):
+        if self._glasses_path():  # the glasses app: its own key, its own routes (glasses.py)
+            return self._glasses_post()
         if REMOTE and urlparse(self.path).path != "/pair" and not (self._host_ok() and self._authed()):
             # on the homelab a body is read only for a paired device: nobody else can hold a request open by promising
             # one (closed after the answer, so an unread body is never read as the next request)
@@ -3068,6 +3087,72 @@ class Handler(BaseHTTPRequestHandler):
         if route is None:
             return self._error(404, "not found")
         self._call(lambda: route(body))
+
+    # ---- the glasses app (glasses.py): another site, with a key of its own in a header
+
+    def _glasses_path(self):
+        return REMOTE and urlparse(self.path).path.startswith("/api/glasses/")
+
+    def _glasses_authed(self):
+        """A paired glasses device's key, as "Authorization: Bearer <key>" (review.device of kind glasses: a browser's
+        key is never taken here, nor a glasses key anywhere else)."""
+        from nuauto import review
+        h = self.headers.get("Authorization", "")
+        REQUEST.device = review.device(h[7:].strip() if h[:7].lower() == "bearer " else "", kind=review.GLASSES)
+        return REQUEST.device is not None
+
+    def _glasses_not_paired(self):
+        self.close_connection = True
+        return self._send(403, {"error": GLASSES_NOT_PAIRED, "pair": True})
+
+    def _glasses_get(self, path, q):
+        from nuauto import glasses
+        if not self._glasses_authed():
+            return self._glasses_not_paired()
+        if path != "/api/glasses/screen":
+            return self._error(404, "not found")
+        APP.last_request = now()
+        glasses.note_origin(REQUEST.device, self.headers.get("Origin"))
+        return self._call(lambda: glasses.screen(q.get("id", "home")[:120], q))
+
+    def _glasses_post(self):
+        from nuauto import glasses
+        path = urlparse(self.path).path
+        if not self._host_ok():
+            self.close_connection = True
+            return self._error(403, "wrong host")
+        pairing = path == "/api/glasses/pair"
+        if not pairing and not self._glasses_authed():  # (a body is read only for paired glasses, or a pairing code)
+            return self._glasses_not_paired()
+        raw = self._read_body(4_000 if pairing else GLASSES_MAX_BODY)
+        if (raw is None or self.headers.get("X-NUauto") != "1"
+                or not self.headers.get("Content-Type", "").startswith("application/json")):
+            return self._error(403, "forbidden")
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return self._error(400, "expected a JSON object")
+        route = {"/api/glasses/act": glasses.act, "/api/glasses/pair": glasses.pair}.get(path)
+        if route is None:
+            return self._error(404, "not found")
+        APP.last_request = now()
+        if not pairing:
+            glasses.note_origin(REQUEST.device, self.headers.get("Origin"))
+        return self._call(lambda: route(body))
+
+    def do_OPTIONS(self):
+        """CORS preflight, for the glasses app's routes only (every other route stays same-origin)."""
+        if not self._glasses_path():
+            return self._error(404, "not found")
+        if not self._host_ok():
+            return self._error(403, "wrong host")
+        extra = {"Access-Control-Allow-Methods": "GET, POST", "Access-Control-Max-Age": "600",
+                 "Access-Control-Allow-Headers": "Authorization, Content-Type, X-NUauto"}
+        if self.headers.get("Access-Control-Request-Private-Network") == "true":  # (a browser's Private Network Access)
+            extra["Access-Control-Allow-Private-Network"] = "true"
+        return self._send(204, b"", "text/plain", extra)
 
     def _homelab_get(self, sub, q):
         if sub == "task":
@@ -3426,18 +3511,24 @@ def main_remote_demo(argv):
         if i + 1 >= len(argv) or not argv[i + 1].isdigit():
             sys.exit(__doc__)
         port = int(argv[i + 1])
-    config.LOCAL["web_listen_host"] = "127.0.0.1"
+    host = "127.0.0.1"
+    if "--listen" in argv:  # (`nuauto glasses dev --demo`) this computer's Tailscale address: your phone tests the
+        i = argv.index("--listen")  # glasses app against made-up data. Never every address.
+        host = argv[i + 1] if i + 1 < len(argv) else ""
+        if not re.fullmatch(r"127\.0\.0\.1|100\.\d{1,3}\.\d{1,3}\.\d{1,3}", host):
+            sys.exit("--listen takes 127.0.0.1 or this computer's Tailscale address (100.x.y.z).")
+    config.LOCAL["web_listen_host"] = host
     config.REMOTE_ASSIST = config.REMOTE_APP = True
-    SERVER = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    SERVER = ThreadingHTTPServer((host, port), Handler)
     SERVER.daemon_threads = True
-    APP.port, APP.remote_host = SERVER.server_address[1], "127.0.0.1"
+    APP.port, APP.remote_host = SERVER.server_address[1], host
     review.PORT = APP.port
     locks = review.demo_setup()  # noqa: F841 (held while it runs)
     write_lock()
     threading.Thread(target=APP.monitor, daemon=True).start()
     link = review.make_pairing("demo")
-    print(json.dumps({"url": link, "port": APP.port, "demo": True, "remote": True, "state_dir": config.STATE_DIR}),
-          flush=True)
+    print(json.dumps({"url": link, "port": APP.port, "demo": True, "remote": True, "state_dir": config.STATE_DIR,
+                      "glasses_code": review.make_code("demo glasses")}), flush=True)
     shots = None
     if "--screenshots" in argv:
         i = argv.index("--screenshots")

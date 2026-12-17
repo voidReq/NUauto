@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>NUauto</title>
+<style>
+  :root { --bg: #0b0f0c; --panel: #121914; --line: #24302700; --text: #d9e6dc; --dim: #8fa396; --green: #4ade80; --warn: #f2c14e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px 14px 40px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 6px; }
+  h3 { font-size: 14px; margin: 14px 0 4px; color: var(--dim); }
+  #status { margin: 4px 0 12px; color: var(--dim); min-height: 1.4em; }
+  section { background: var(--panel); border-radius: 12px; padding: 12px; margin: 0 0 12px; }
+  .glasses { width: 576px; max-width: 100%; aspect-ratio: 2 / 1; background: #000; color: var(--green); border-radius: 8px;
+             font: 15px/1.5 ui-monospace, monospace; padding: 0 6px; overflow: hidden; position: relative; outline: none; }
+  .glasses:focus { box-shadow: 0 0 0 2px var(--green); }
+  .g-head { height: 12%; white-space: nowrap; overflow: hidden; opacity: .8; border-bottom: 1px solid #1d3b26; }
+  .g-text { white-space: pre; padding-top: 4px; }
+  .g-list { list-style: none; margin: 4px 0 0; padding: 0; }
+  .g-list li { padding: 0 4px; border: 1px solid transparent; white-space: nowrap; overflow: hidden; }
+  .g-list li.sel { border-color: var(--green); border-radius: 4px; }
+  .g-exit { position: absolute; inset: 30% 15%; background: #031; border: 1px solid var(--green); display: grid; place-items: center; }
+  .hint { color: var(--dim); font-size: 13px; margin: 6px 0 0; }
+  .m-head { font-weight: 600; color: var(--green); margin-bottom: 6px; word-break: break-word; }
+  .m-body { max-height: 46vh; overflow: auto; border-radius: 8px; background: #0a0f0b; padding: 8px; }
+  .m-body .text { white-space: pre-wrap; word-break: break-word; }
+  .m-body .item { display: block; width: 100%; text-align: left; margin: 0 0 6px; }
+  .m-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+  button { font: inherit; color: var(--text); background: #1d2a21; border: 1px solid #2f4536; border-radius: 10px; padding: 10px 8px; }
+  button:disabled { opacity: .45; }
+  button.hold { width: 100%; margin-top: 10px; padding: 16px 8px; background: #183a24; border-color: var(--green); touch-action: none;
+                user-select: none; -webkit-user-select: none; }
+  label { display: block; margin: 8px 0; color: var(--dim); }
+  input { display: block; width: 100%; font: inherit; padding: 10px; margin-top: 4px; border-radius: 8px; border: 1px solid #2f4536;
+          background: #0a0f0b; color: var(--text); }
+  #p-msg { min-height: 1.4em; color: var(--warn); }
+  details { margin-top: 8px; }
+  summary { color: var(--dim); cursor: pointer; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; font-size: 14px; }
+  dt { color: var(--dim); } dd { margin: 0; word-break: break-all; }
+  ol#events, ol#errors { font: 12px/1.4 ui-monospace, monospace; padding-left: 18px; word-break: break-all; }
+  code { background: #0a0f0b; padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>NUauto</h1>
+    <p id="status" role="status">Starting...</p>
+  </header>
+  <section id="glasses-wrap" hidden>
+    <div id="glasses" class="glasses" tabindex="0" aria-label="Glasses preview"></div>
+    <p class="hint">A preview: no glasses here. Keys on it: arrows, Enter (tap), Backspace (double tap), hold H (hold).</p>
+  </section>
+  <section id="pair" hidden>
+    <h2>Pair with NUauto</h2>
+    <p>On your laptop run <code>nuauto glasses pair</code>; type its address and code here.</p>
+    <form id="pair-form" autocomplete="off">
+      <label>Homelab address <input id="p-base" inputmode="url" spellcheck="false" placeholder="http://100.64.0.1:8766"></label>
+      <label>Code <input id="p-code" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" maxlength="12"></label>
+      <label>Name for these glasses <input id="p-name" value="G2 glasses" maxlength="40"></label>
+      <button id="p-go" type="submit">Pair</button>
+      <p id="p-msg" role="alert"></p>
+    </form>
+  </section>
+  <section id="mirror" aria-label="What the glasses show">
+    <div id="m-head" class="m-head"></div>
+    <div id="m-body" class="m-body"></div>
+    <div class="m-buttons">
+      <button id="b-up" type="button">Up</button>
+      <button id="b-tap" type="button">Tap</button>
+      <button id="b-down" type="button">Down</button>
+      <button id="b-back" type="button">Back</button>
+    </div>
+    <button id="b-hold" class="hold" type="button" hidden>Hold 1 s, then let go</button>
+  </section>
+  <details id="more">
+    <summary>Details</summary>
+    <dl id="facts"></dl>
+    <button id="b-pair-again" type="button">Pair again</button>
+    <button id="b-forget" type="button">Forget this pairing</button>
+    <h3>Last events from the glasses</h3>
+    <ol id="events"></ol>
+    <h3>Last errors</h3>
+    <ol id="errors"></ol>
+  </details>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

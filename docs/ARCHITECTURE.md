@@ -2,7 +2,7 @@ ARCHITECTURE: a map of the code (src/nuauto/)
 (Keep this current when you add, rename or re-wire a module. Setup and machines: docs/DEPLOY.md.
 Pool rules and ranking: docs/PIPELINE.md. Safety rules: docs/SAFETY.md.)
 
-MODULES (src/nuauto/: 37 .py files, and gui_static/ for the window's page)
+MODULES (src/nuauto/: 39 .py files, gui_static/ for the window's page; glasses/ is the glasses app, docs/GLASSES.md)
 Command line and plumbing
   cli.py          the `nuauto` command. TOOLS (jobs, answers, sheet, setup-sheet, inspect, daily, web, health, demo,
                   onboard, selftest, insights, intern, accounts, review, link, workday) run a module's own __main__ via run_tool();
@@ -92,6 +92,9 @@ Homelab
                   end_session, answer_approval, queue_view, start_now).
   screen.py       a virtual screen per assistant slot (Xvfb, x11vnc, websockify + noVNC), a view of it, screenshot().
   link.py         the laptop app's link to the homelab's page, as a paired device: pair(), call(), forget().
+  glasses.py      the glasses app's side on the homelab's page: screen() builds every screen (home, review, job, waiting,
+                  session, submit, drop, run), act() / session_act() through the page's own functions, pair(); the CLI
+                  (`nuauto glasses pair | build | dev | sim`).
 Window and setup
   gui.py          `nuauto gui`: Handler (the local server and its checks), App (tasks, health monitor, cached rows), Task
                   (one child process + its JSON-lines questions), act() (the buttons), the screens' data, open_terminal(),
@@ -115,7 +118,7 @@ WHO CALLS WHAT (module-level imports; "lazy" = inside functions; imports are abs
   accounts    -> config; lazy: answers, sync.        mail -> accounts, config.
   remote      -> config; lazy: assist, apply, sheet, jobs, review, daily, sync.
   review      -> config; lazy: assist, accounts, remote, screen, sheet, daily, gui, sync.
-  link        -> config; lazy: review, assist, gui.
+  link        -> config; lazy: review, assist, gui.        glasses -> config; lazy: gui, review, sync.
   jobs        -> config, fields, sheet; lazy: browser.        manage -> config, jobs, sheet; lazy: assist (check_link).
   intern      -> config, jobs; lazy: postings, manage, sheet, daily, insights, sync.
   daily       -> config, jobs; lazy: sheet, setup_sheet, health, intern, web.
@@ -191,7 +194,8 @@ STATE ON DISK (STATE_DIR = repo root; app-data folder when packaged; a temp fold
           assist_slot<N>.lock, assist_sites/, assist_rows/, resume.pdf, transcript.pdf (the homelab's copies).
           Homelab only: web_secret.txt, review_devices.json, review_pair.json, screen<N>.json, assist_auto.json,
           assist_claims/, nuworks_turn.json, deployed.json; ~/nuauto-notes (copy of your writeups). Laptop only:
-          homelab_link.json. gui.lock: whichever machine serves the page. Demo: demo_state.json, demo_sheet_<id>.json.
+          homelab_link.json. gui.lock: whichever machine serves the page. (Glasses devices and codes live in
+          review_devices.json / review_pair.json with "kind": "glasses".) Demo: demo_state.json, demo_sheet_<id>.json.
           Which of these sync: docs/DEPLOY.md, sync.py.
 
 SHEET (columns in sheet.HEADERS, made by setup_sheet.py)
@@ -214,7 +218,9 @@ REPO LAYOUT (what is not a module)
   pyproject.toml (package, dependencies, the `nuauto` command)   install.sh   README.md   CONTRIBUTING.md   LICENSE
   local_config.example.json (template; its placeholders run the offline tests)
   prompts/ (TRIAGE_, SCORE_, CATEGORY_PROMPT.md; INTERN_TRIAGE_, INTERN_SCORE_PROMPT.md; ASSIST_PROMPT.md)
-  docs/ (DEPLOY, PIPELINE, GUI, REMOTE, ASSIST, ARCHITECTURE, SAFETY; STATUS is gitignored)
+  docs/ (DEPLOY, PIPELINE, GUI, REMOTE, GLASSES, ASSIST, ARCHITECTURE, SAFETY; STATUS is gitignored)
+  glasses/ (the Even Hub app for the G2 glasses: package.json + lock, app.template.json, index.html (its phone page),
+  src/ (main, app, layout, input, glasses, fake, api, store, phone, protocol), tests/ (vitest); docs/GLASSES.md)
   deploy/systemd/ (homelab units: daily, weekly, intern, deploy, assist timers + services; web service)
   packaging/ (the packaged app: nuauto.spec, build.sh, distros.sh, entry.py, AppRun, desktop file, icons, smoke.py)
   .github/workflows/ (tests.yml: `nuauto test` on Ubuntu + macOS, on PRs and main; release.yml: AppImages + DMGs, built on
@@ -259,6 +265,13 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_screen    screen.py commands, address rules; one real start / stop where Xvfb etc. are installed
   test_share     answer banks, settings, logins both machines share (sync.share)
   test_link      the laptop's link to the homelab's page (pairing, /api/homelab/ routes, an Apply run there)
+  test_glasses   the glasses routes on the demo homelab: auth (Bearer only, kinds, Host, CORS, limits), every screen within
+                 the glasses' limits, Review approve / undo, sessions (the hold, stale ids, End, drop), an Apply run's
+                 question, Stop / Force stop, the try limit
+  test_glasses_js    the glasses app's typecheck and vitest (glasses/tests: gestures, layout and pages, the app's state
+                 machine); skipped without glasses/node_modules (CI installs them)
+  test_glasses_ui    the built glasses app in headless Firefox (fake glasses) against the demo homelab: pair, approve and
+                 undo a card, a Submit read and held, the phone's buttons
   test_homelab_app   the page as the homelab serves it (demo --remote)       test_homelab_settings   its Settings keys
   test_gui       the GUI server's security and flows (demo); tests/screens.py (not a test) opens every screen for test_gui,
                  test_homelab_app and test_link

@@ -42,5 +42,13 @@ jobs:
             echo "Firefox did not start: installing the system libraries it needs"
             sudo .venv/bin/python -m playwright install-deps firefox
           fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: glasses/package-lock.json
+      - name: Install the glasses app's packages
+        # (test_glasses_js and test_glasses_ui build and test it; without them they are skipped)
+        run: npm ci --prefix glasses --no-audit --no-fund
       - name: Tests
         run: .venv/bin/nuauto test

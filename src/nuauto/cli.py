@@ -23,6 +23,7 @@ Tools (each module's own command line; `nuauto <tool>` with no arguments shows i
   nuauto workday [<text>] your statuses on each company's Workday (read-only); offers to mark rejections Rejected
   nuauto review ...      NUauto's page on the homelab: pair a phone, list / unpair devices, demo (docs/REMOTE.md)
   nuauto link ...        this laptop's link to that page (pair, status, forget)
+  nuauto glasses ...     NUauto on Even Realities G2 glasses: pair, build, dev, sim (docs/GLASSES.md)
   nuauto answers ...     answer bank (init, list)
   nuauto sheet ...       sheet commands (status; add / move / remove a job by hand)
   nuauto setup-sheet     one-time sheet setup; `format` restyles it
@@ -45,7 +46,7 @@ from nuauto import config
 TOOLS = {"jobs": "jobs", "answers": "answers", "sheet": "sheet", "setup-sheet": "setup_sheet",
          "inspect": "inspect_form", "daily": "daily", "web": "web", "health": "health", "demo": "demo",
          "onboard": "onboard", "selftest": "selftest", "insights": "insights", "intern": "intern", "accounts": "accounts",
-         "review": "review", "link": "link", "workday": "workday"}
+         "review": "review", "link": "link", "workday": "workday", "glasses": "glasses"}
 COMMANDS = ("approve", "rate", "apply", "status", "update", "login", "test", "doctor", "assist", "gui", "deploy")
 
 
