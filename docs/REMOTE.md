@@ -109,10 +109,26 @@ NUworks side, any hour, whatever remote_auto says: assist.nuworks_side_due)
   the weekly cap and the total leave room, counting the NUworks sessions already running on either machine (each may
   submit one).
 - On the homelab's page, Apply shows each company-site row's place in it (review.queue_view, read again every 20 s
-  at most): "starts next by itself", "ready to start" (Start now), or what it waits for (a slot, its job site, the
+  at most, and at once when a session takes or lets go of a slot: gui.queue_info; 2026-12-18, my report: after an End
+  or a Drop, Start stayed greyed out "waiting for a free slot" for 20-40 s on the view read while the session closed;
+  a change in it redraws the open lists' buttons, gui.queue_sign): "starts next by itself", "ready to start" (Start now), or what it waits for (a slot, its job site, the
   weekly cap; check first: a Submit approved, outcome not given; marked: do it on the laptop, or a SmartRecruiters job);
   the internships tab's "Sort: the queue's order" (the default there); and Apply > Assistants' line with what starts by
   itself, its hours, the free slots and the NUworks applications left.
+- Start (2026-12-18, my request: "a start button, like with co-ops, where it just applies to n jobs automatically"):
+  the internships tab's Start (At most N, empty = all) runs the assistant on the next rows of Ready to apply, in the
+  order the list shows, into the free slots (assist_slots: my call, "fill my slots"), and each time a session ends the
+  next one starts, until N have started; Stop ends it (the sessions running go on). On the homelab's page, or the
+  laptop's with Run on: the homelab, it runs on the homelab (tmux, as Start now); on the laptop with Run on: this
+  computer, each in its own terminal window there (my call: "both machines"). The queue's rules, as if it started them by
+  itself (batch.pick, remote.plan): never a row that had a session, one with a Submit approved and no outcome, one
+  tagged free-response, or one a session is on now; one session per job site (a busy site waits); on the homelab never
+  the laptop's rows (marked, SmartRecruiters), on the laptop those are its own. Any hour (you started it; each session
+  waits for you anyway). One Start per machine, in local/assist_batch.json (it outlives a restart of nuauto-web or the
+  app; one nothing happened in for 12 h ends by itself); the app's server drives it, a check every 3 s, reading the
+  sheet only when a slot is free and something changed (gui.batch_tick). Its line in the tab's head: "N of M started ·
+  K running · the next starts when one ends", the last row it skipped and why, Stop. Code: batch.py, gui.batch_*;
+  tests/test_batch.py.
 - A row that has had a session (started by the queue or by you) never starts again by itself (local/assist_auto.json):
   if it ended without "Applied", it waits for you: Start now on its row in Apply, or `nuauto assist start other 12`.
   The glasses have the same Start now: Home > Start an assistant (docs/GLASSES.md, START AN ASSISTANT).
@@ -300,8 +316,8 @@ THE LAPTOP'S LINK (link.py, 2026-10-15, my request: "as much support and smooth 
 - The laptop's server makes every request itself, to the page's own address (Tailscale), as that device; the laptop's
   page only ever talks to the laptop's server (/api/homelab/...). What the homelab's page refuses, it refuses here too,
   with the same words: the same rules, checked in one place.
-- Linked, the laptop's app also: reads the homelab's sessions, queue and running task through it every 20 s
-  (gui.LINK_EVERY, one cheap request: GET /api/assistants; ssh every 60 s without it; every second through the link,
+- Linked, the laptop's app also: reads the homelab's sessions, queue, running task and Start through it every 5 s
+  (gui.LINK_EVERY; 20 s until 2026-12-18; one cheap request: GET /api/assistants; ssh every 60 s without it; every second through the link,
   every 3 s over ssh, for 45 s after a start or an answer there, gui.homelab_soon, so a new session shows at once and
   its row's button says "Starting..." until it does; one you end from its screen leaves the lists at once, gui.closing_hide); opens a homelab session's screen
   inside this window (#/assistant/h<slot>: approve its Submit, reply, end it); shows each company-site row's place in the

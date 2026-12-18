@@ -96,8 +96,9 @@ def match_of(notes):
 
 def candidates(main_rows, other_rows, closes=None, today=None, other_closes=None):
     """The rows the queue may start, best first: [{"tab", "row", "url", "row_url", "host", "company", "title", "closes",
-    "match", "laptop", "laptop_site", "hand", "site"}] (host: its job site, assist.site_key; row_url: the sheet row's own
-    link; laptop: marked "do it on the laptop"; laptop_site: its link is on a job site the homelab leaves to the laptop
+    "match", "laptop", "laptop_site", "hand", "site", "free"}] (host: its job site, assist.site_key; row_url: the sheet row's
+    own link; laptop: marked "do it on the laptop"; free: tagged free-response (assist.FREE_MARK: Start leaves it out,
+    batch.pick); laptop_site: its link is on a job site the homelab leaves to the laptop
     (assist.laptop_site: SmartRecruiters) or None; hand: a row worked on NUworks itself (assist.by_hand_target), which
     only you start: it needs you there; site: an Applied row whose company site is still owed (assist.site_target):
     only you start it, and it counts toward no limit).
@@ -126,7 +127,8 @@ def candidates(main_rows, other_rows, closes=None, today=None, other_closes=None
                 continue  # past its deadline
             out.append({"tab": "jobs", "row": r.number, "url": url, "row_url": r.url, "host": assist.site_key(url), "company": r.company,
                         "title": r.title, "closes": day, "match": match_of(r.notes), "laptop": assist.LAPTOP_MARK in r.notes,
-                        "laptop_site": assist.laptop_site(url), "hand": hand, "site": site})
+                        "laptop_site": assist.laptop_site(url), "hand": hand, "site": site,
+                        "free": assist.FREE_MARK in (r.notes or "")})
     for r in other_rows or []:
         url, _ = assist.other_target(r)
         if url:
@@ -135,7 +137,7 @@ def candidates(main_rows, other_rows, closes=None, today=None, other_closes=None
                 continue  # the posting has closed
             out.append({"tab": "other", "row": r.number, "url": url, "row_url": r.url, "host": assist.site_key(url), "company": r.company,
                         "title": r.title, "closes": None, "match": match_of(r.notes), "laptop": assist.LAPTOP_MARK in r.notes,
-                        "laptop_site": assist.laptop_site(url)})
+                        "laptop_site": assist.laptop_site(url), "free": assist.FREE_MARK in (r.notes or "")})
     urgent = lambda c: c["closes"] is not None and (c["closes"] - today).days <= jobs.URGENT_DAYS  # noqa: E731
     return sorted(out, key=lambda c: (not urgent(c), c["closes"] if urgent(c) else date.max, -c["match"],
                                       c["tab"] != "jobs", c["row"]))

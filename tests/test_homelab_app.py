@@ -154,6 +154,18 @@ try:
     r = post("/api/mark", {"action": "drop", "why": "duplicate", "row": int(row), "url": "x", **({"tab": "other"} if tab == "other" else {})},
              expect=409)
     assert "assistant is working on this row" in r["error"]
+    # Start on the internships tab (2026-12-18, batch.py): every slot is taken, so it waits; its line in /api/assistants;
+    # a second one is refused; Stop ends it
+    ready = [[x["row"], x["url"]] for x in get("/api/jobs?tab=other")["sections"]["ready"]]
+    assert ready
+    r = post("/api/action", {"kind": "assist_batch", "args": {"tab": "other", "rows": ready, "n": 2}})
+    assert r["started"] == 0 and r["message"].startswith("Start is waiting on the homelab"), r
+    b = get("/api/assistants")["batch"]
+    assert b["total"] == 2 and b["started"] == 0 and b["left"] == 2, b
+    assert "going already" in post("/api/action", {"kind": "assist_batch", "args": {"tab": "other", "rows": ready}}, expect=409)["error"]
+    assert "nothing more starts" in post("/api/action", {"kind": "assist_batch_stop", "args": {}})["message"]
+    assert get("/api/assistants")["batch"] is None
+    assert "internships tab" in post("/api/action", {"kind": "assist_batch", "args": {"tab": "nuworks", "rows": ready}}, expect=409)["error"]
 
     # ---- paired devices: another one, list, unpair (never this one from itself)
     k2 = pair("tablet")

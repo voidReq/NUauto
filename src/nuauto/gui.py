@@ -725,7 +725,8 @@ def state():
     sessions = (",".join(f"{s.get('tab')}-{s.get('row')}:{s.get('slot')}:{(s.get('attention') or {}).get('kind', '')}"
                          for s in here)
                 + "|" + ",".join(f"{s.get('tab')}-{s.get('row')}:{(s.get('attention') or {}).get('kind', '')}"
-                                 for s in there))
+                                 for s in there)
+                + (f"|{q}" if (q := queue_sign()) else ""))
     sessions_ended(here, there)
     return {
         "demo": config.DEMO, "view": VIEW, "version": __import__("nuauto").__version__,
@@ -1388,6 +1389,10 @@ def act(body):
             return homelab_task_view(r)
         task = APP.start("nuworks_side", f"NUworks side of row {row}",
                          config.self_cmd("assist", "nuworks", str(int(row)), "--ui", "json"), env=VISIBLE, watch=True)
+    elif kind == "assist_batch":  # Start on the internships tab (batch.py)
+        return batch_begin(args)
+    elif kind == "assist_batch_stop":
+        return batch_end(args)
     elif kind == "assist":  # args.tab "other": a row of the Other jobs tab
         row = args.get("row")
         if not str(row).isdigit():
@@ -1543,34 +1548,53 @@ def company():
 
 
 QUEUE_FOR = 20  # seconds the homelab's queue (two sheet reads) is reused between Company sites loads
-_queue = {"at": 0.0, "data": None, "busy": False}
+_queue = {"at": 0.0, "data": None, "busy": False, "held": None}
+_queue_lock = threading.Lock()
+
+
+def slot_holders():
+    """The sessions holding an assistant slot on this machine, as "tab-row" (a few ms: their lock files)."""
+    from nuauto import assist
+    return tuple(sorted(f"{s.get('tab')}-{s.get('row')}" for s in assist.sessions()))
 
 
 def queue_info(fresh=False, wait=True):
     """(homelab) The queue's view of each company-site row (review.queue_view): its group, what it waits for, whether
     you can start it now; None if it can't be read now. wait=False (the laptop's frequent reads, /api/assistants): an
-    old view comes at once and a new one is read behind it (the first is always waited for)."""
+    old view comes at once and a new one is read behind it (the first is always waited for). A session that took or let
+    go of a slot since the view was read: it is read again now, even by those (2026-12-18, my report: after an End or a
+    Drop, Start stayed greyed out "waiting for a free slot" for 20-40 s on the view read while the session closed)."""
     if not config.REMOTE_ASSIST:
         return None
-    if fresh or not _queue["data"] or now() - _queue["at"] > QUEUE_FOR:
-        from nuauto import review
-        if not wait and not fresh and _queue["data"]:
-            if not _queue["busy"]:
-                _queue["busy"] = True
+    from nuauto import review
+    held = slot_holders()
+    old = not _queue["data"] or now() - _queue["at"] > QUEUE_FOR or _queue["held"] != held
+    if not fresh and not old:
+        return _queue["data"]
+    if not wait and not fresh and _queue["data"] and _queue["held"] == held:
+        if not _queue["busy"]:
+            _queue["busy"] = True
 
-                def read():
-                    try:
-                        _queue["data"], _queue["at"] = review.queue_view(), now()
-                    except Exception:  # can't be read now: tried again in a few seconds
-                        _queue["at"] = now() - QUEUE_FOR + 5
-                    finally:
-                        _queue["busy"] = False
-                threading.Thread(target=read, daemon=True).start()
+            def read():
+                try:
+                    h = slot_holders()
+                    _queue["data"], _queue["at"], _queue["held"] = review.queue_view(), now(), h
+                except Exception:  # can't be read now: tried again in a few seconds
+                    _queue["at"] = now() - QUEUE_FOR + 5
+                finally:
+                    _queue["busy"] = False
+            threading.Thread(target=read, daemon=True).start()
+        return _queue["data"]
+    with _queue_lock:  # (requests at the same moment: one reads, the others take what it read)
+        if not fresh and _queue["data"] and now() - _queue["at"] <= QUEUE_FOR and _queue["held"] == slot_holders():
             return _queue["data"]
         try:
-            _queue["data"], _queue["at"] = review.queue_view(), now()
+            h = slot_holders()
+            _queue["data"], _queue["at"], _queue["held"] = review.queue_view(), now(), h
         except Exception as e:  # e.g. the sheet can't be read: the rows still show, without the queue's part
-            return {"error": f"The queue can't be read now ({type(e).__name__})."}
+            if fresh or not _queue["data"]:
+                return {"error": f"The queue can't be read now ({type(e).__name__})."}
+            _queue["held"], _queue["at"] = h, now() - QUEUE_FOR + 5  # the last view meanwhile; tried again in a few s
     return _queue["data"]
 
 
@@ -1578,6 +1602,192 @@ def queue_for(a, wait=True):
     """The homelab's queue for the lists: its own on its page; the laptop's app shows the homelab's (read through the
     link) on each row; None otherwise. a: assistants()."""
     return queue_info(wait=wait) if REMOTE else _homelab.get("queue") if a["linked"] and config.REMOTE_ASSIST else None
+
+
+def queue_sign():
+    """What changes the lists' Start buttons besides the sessions: the homelab's queue as last read (no read here) and
+    each machine's Start. In state()'s "assistants": the open screen redraws its buttons when it moves (2026-12-18: the
+    queue read a moment after a session ended reached the page only with its next full reload, up to 30 s later)."""
+    q = _queue["data"] if REMOTE else _homelab.get("queue")
+    rows = (q or {}).get("rows") or {}
+    sign = ",".join(f"{k}:{v.get('group')}:{int(bool(v.get('start')))}" for k, v in sorted(rows.items()))
+    b, hb = batch_view(), _homelab.get("batch") if not REMOTE else None
+    if not (sign or b or hb):
+        return ""  # (nothing: the sessions alone, as before)
+    return "|".join([sign] + [f"{x['started']}/{x['total']}:{x['running']}:{x['starting']}:{x['out']}" if x else "-" for x in (b, hb)])
+
+
+# ---------------------------------------------------------------- Start for the assistant (batch.py)
+
+BATCH_EVERY = 3     # seconds between the Start's checks (no sheet read unless a slot is free and something changed)
+BATCH_REPLAN = 60   # a slot free and nothing changed (its rows wait for their job sites): its rows read again this often
+_batch = {"key": None, "at": 0.0, "loop": False}
+_batch_lock = threading.Lock()
+
+
+def batch_view():
+    """This machine's Start (batch.view), or None."""
+    from nuauto import assist
+    from nuauto import batch
+    b = batch.load()
+    return batch.view(b, assist.sessions()) if b else None
+
+
+def batch_inputs(local):
+    """(candidates, the sessions holding rows and job sites, claims, records, laptop) for batch.pick: the homelab's
+    queue's inputs there; on the laptop the Other jobs tab's rows, its own sessions and the homelab's."""
+    from nuauto import intern
+    from nuauto import remote
+    if REMOTE:
+        cands, running, claims, records, _, _ = remote.queue_inputs()
+        return cands, running, claims, records, False
+    cands = remote.candidates([], other_rows(fresh=True), other_closes=intern.closes_func())
+    there = list(_homelab.get("sessions") or []) if config.REMOTE_ASSIST else []
+    return cands, list(local) + there, [], {}, True
+
+
+def batch_start_one(c):
+    """One row's session for the Start: in the homelab's tmux, as Start now does (review.start_now), or in a terminal
+    window here, as its row's Apply does. None, or why it did not start."""
+    if REMOTE:
+        from nuauto import remote
+        from nuauto import review
+        why = remote.start(c["tab"], c["row"])
+        if why:
+            return why
+        remote.record_started(c, auto=False)
+        review._log(f"Start started {c['tab']} row {c['row']} ({c['company']})")
+        _queue["at"] = 0
+        return None
+    r = open_terminal(f"{shlex.quote(config.self_exe())} assist other {int(c['row'])}",
+                      "The assistant runs here (Start: the next one starts when this one ends). It asks you before "
+                      "anything is submitted.")
+    if r.get("demo"):
+        return "this is the demo: nothing starts"
+    return None if r.get("opened") else "no terminal app was found to open it in"
+
+
+def batch_tick(force=False):
+    """One check of the Start going here: rows it can take out for good, and the next rows into the free slots.
+    Returns the Start as it is now (None: none goes on). A free slot and nothing changed since the last look: no sheet
+    read for BATCH_REPLAN s."""
+    from nuauto import assist
+    from nuauto import batch
+    if VIEW:
+        return None
+    with _batch_lock:
+        b = batch.load()
+        if not b:
+            return None
+        if batch.expired(b):
+            batch.stop()
+            return None
+        local = assist.sessions()
+        if batch.seen(b, local):
+            batch.save(b)
+        pend = batch.pending(b, local)
+        free = assist.slots() - len(local) - len(pend)
+        held = tuple(sorted(f"{s.get('tab')}-{s.get('row')}" for s in local))
+        key = (held, len(b["started"]), len(pend))
+        if free <= 0 or (not force and key == _batch["key"] and now() - _batch["at"] < BATCH_REPLAN):
+            return b
+        cands, running, claims, records, laptop = batch_inputs(local)
+        n = 0
+        for _ in range(assist.SLOTS + 2):  # a row that can't start leaves its slot to the next one, in this same check
+            go, out = batch.pick(b, cands, running, claims, records, free - n, laptop=laptop)
+            for row, why in out:
+                batch.note_out(b, row, why)
+            failed = False
+            for c in go:
+                why = batch_start_one(c)
+                if why:
+                    batch.note_out(b, c["row"], f"not started: {why}")
+                    failed = True
+                else:
+                    batch.note_started(b, c)
+                    running = running + [{"tab": c["tab"], "row": c["row"], "host": c["host"]}]  # (its job site is taken)
+                    n += 1
+            if not failed or free - n <= 0:
+                break
+        _batch["key"], _batch["at"] = (held, len(b["started"]), len(pend) + n), now()
+        if batch.finished(b):
+            batch.stop()
+        else:
+            batch.save(b)
+        if n and not REMOTE:
+            homelab_soon()  # (a laptop session claims its row there: the lists follow it)
+        return b
+
+
+def batch_loop():
+    """The Start's driver: a check every BATCH_EVERY s while this app runs (on the homelab, nuauto-web: always)."""
+    if VIEW or _batch["loop"]:
+        return
+    _batch["loop"] = True
+
+    def loop():
+        while True:
+            time.sleep(BATCH_EVERY)
+            try:
+                batch_tick()
+            except Exception as e:  # (the sheet can't be read a moment: the next check tries again)
+                print(f"(Start: {type(e).__name__}: {e})", file=sys.stderr)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def batch_begin(args):
+    """Start (the internships tab): the assistant on the next N rows of Ready to apply, in the order shown (args.rows:
+    [[row, its link], ...]; args.n: how many, empty = all), into the free slots, the next as each ends (batch.py)."""
+    from nuauto import batch
+    tab, rows, n = args.get("tab"), args.get("rows"), args.get("n")
+    if tab not in batch.TABS:
+        raise Refused("Start runs on the internships tab.")
+    if not isinstance(rows, list) or not rows or not all(
+            isinstance(x, list) and len(x) == 2 and str(x[0]).isdigit() and isinstance(x[1], str) for x in rows):
+        raise Refused("Nothing to start: no job is ready to apply.")
+    if n in (None, ""):
+        n = None
+    elif not str(n).isdigit() or int(n) < 1:
+        raise Refused("At most: a number, 1 or more (or empty: all of them).")
+    else:
+        n = int(n)
+    if args.get("on") == "homelab" and not REMOTE:  # (laptop) Run on: the homelab: its page runs the Start
+        r = homelab("POST", "/api/action", {"kind": "assist_batch", "args": {"tab": tab, "rows": rows, "n": n}})
+        homelab_soon()
+        return {"message": r.get("message") or "Started on the homelab."}
+    if REMOTE and not config.REMOTE_ASSIST:
+        raise Refused("The assistant on the homelab is off (the laptop's Settings > Homelab > NUauto on your homelab).")
+    with _batch_lock:
+        if batch.load():
+            raise Refused("A Start is going already: Stop it first.")
+        batch.save(batch.begin(tab, [(int(r), u) for r, u in rows], n, device_name()))
+    batch_loop()
+    b = batch_tick(force=True)
+    going = batch.load()  # (gone: it finished at once, every row started or left out)
+    started = [x["company"] or f"row {x['row']}" for x in b["started"]] if b else []
+    where = " on the homelab" if REMOTE else ""
+    if not started and not going:
+        why = ((b.get("out") or [{}])[-1].get("why") or "").removeprefix("not started: ") if b else ""
+        return {"message": f"Nothing started{': ' + why if why else ''}.", "started": 0}
+    if not started:  # every slot in use, or its job sites busy: the first starts when one ends
+        return {"message": f"Start is waiting{where}: the first starts as soon as an assistant ends (all {going['left']} "
+                           "wait for a free slot or their job site).", "started": 0}
+    more = going["left"] if going else 0
+    return {"message": f"Started{where}: {', '.join(started)}." + (f" {more} more start as these end." if more else ""),
+            "started": len(started)}
+
+
+def batch_end(args):
+    """Stop the Start: nothing more starts by itself; the sessions running go on."""
+    from nuauto import batch
+    if args.get("on") == "homelab" and not REMOTE:
+        r = homelab("POST", "/api/action", {"kind": "assist_batch_stop", "args": {}})
+        homelab_soon()
+        return {"message": r.get("message") or "Stopped on the homelab."}
+    with _batch_lock:
+        batch.stop()
+        _batch["key"] = None
+    return {"message": "Stopped: nothing more starts by itself. The assistants running now go on."}
 
 
 def remote_assist_start(args):
@@ -1659,8 +1869,11 @@ def assistants():
     # one whose "Did it go through?" you answered is closing (its sheet write, its cleanup): not listed, though it still
     # holds its slot a few seconds; so is one you just ended from its screen (closing_hide)
     live = [s for s in assist.sessions() if (s.get("attention") or {}).get("kind") != "answered" and not is_closing(s)]
+    linked = not REMOTE and link.linked()
     return {"sessions": live, "slots": assist.slots(), "homelab": homelab_assistants(),
-            "homelab_review": homelab_review(), "linked": not REMOTE and link.linked()}  # linked: Start on the homelab
+            "homelab_review": homelab_review(), "linked": linked,  # linked: Start on the homelab
+            "batch": batch_view(),  # this machine's Start (the internships tab's), and the homelab's (linked)
+            "homelab_batch": _homelab.get("batch") if linked and config.REMOTE_ASSIST else None}
 
 
 def assistants_get():
@@ -1702,11 +1915,12 @@ def homelab_review():
 
 
 HOMELAB_EVERY = 60  # seconds between reads of the homelab's sessions over ssh (in the background)
-LINK_EVERY = 20     # the same through the app's link (sessions, queue, its running task: one cheap request, /api/assistants)
+LINK_EVERY = 5      # the same through the app's link (sessions, queue, its running task, its Start: one cheap request,
+#                     /api/assistants; 2026-12-18: 20 s left a session ended on the phone or the glasses on the lists here)
 SOON_EVERY, SOON_FOR = 3, 45  # after a start or an answer there: every 3 s for 45 s (a new session takes a few seconds to show)
 LINK_SOON = 1       # the same through the link: every second (its request is cheap)
 _homelab = {"at": 0.0, "sessions": [], "busy": False, "queue": None, "task": None, "commit": None, "error": None,
-            "soon_until": 0.0, "running": None}
+            "soon_until": 0.0, "running": None, "batch": None}
 
 
 def homelab_assistants():
@@ -1733,7 +1947,7 @@ def homelab_read():
                 try:  # one cheap request (no sheet read there)
                     r = link.call("GET", "/api/assistants")
                     _homelab.update(sessions=r.get("sessions") or [], queue=r.get("queue"), task=r.get("task"),
-                                    commit=r.get("commit"), running=r.get("running"), error=None)
+                                    commit=r.get("commit"), running=r.get("running"), batch=r.get("batch"), error=None)
                     return
                 except link.NoLink as e:
                     if str(e) != "not found on the homelab":
@@ -1741,10 +1955,10 @@ def homelab_read():
                 co = link.call("GET", "/api/company")  # (a homelab still on older code)
                 st = link.call("GET", "/api/state")
                 _homelab.update(sessions=co.get("sessions") or [], queue=co.get("queue"), task=st.get("task"),
-                                commit=st.get("commit"), running=None, error=None)
+                                commit=st.get("commit"), running=None, batch=None, error=None)
                 return
             except link.NoLink as e:  # unreachable a moment, or unpaired: what ssh still says
-                _homelab.update(queue=None, task=None, running=None, error=str(e))
+                _homelab.update(queue=None, task=None, running=None, batch=None, error=str(e))
         from nuauto import remote
         _homelab["running"] = None
         _homelab["sessions"] = remote.homelab_sessions() if config.REMOTE_ASSIST and config.HAS_SERVER and not config.DEMO else []
@@ -2832,6 +3046,7 @@ def serve_remote():
     serve_tailscale_https(review.PORT)
     write_lock()  # `nuauto apply --ui json` checks that this process started it (answers.json_ui_allowed)
     threading.Thread(target=APP.monitor, daemon=True).start()
+    batch_loop()  # a Start going on before a restart goes on
     SERVER.serve_forever(poll_interval=0.5)
 
 
@@ -3477,6 +3692,7 @@ def main(argv):
     if not VIEW:
         write_lock()
     threading.Thread(target=APP.monitor, daemon=True).start()
+    batch_loop()  # (not in a view) a Start going on when the app was closed goes on, for KEEP_HOURS
     if config.HAS_SERVER and not VIEW:  # a view copies and changes no files
         threading.Thread(target=pull_loop, daemon=True).start()
     url = start_url()
@@ -3595,6 +3811,7 @@ def main_remote_demo(argv):
     local = serve_tailscale_https(0)  # (demo: the Tailscale HTTPS listener on a port of its own, for test_glasses)
     write_lock()
     threading.Thread(target=APP.monitor, daemon=True).start()
+    batch_loop()
     link = review.make_pairing("demo")
     print(json.dumps({"url": link, "port": APP.port, "demo": True, "remote": True, "state_dir": config.STATE_DIR,
                       "glasses_code": review.make_code("demo glasses"),

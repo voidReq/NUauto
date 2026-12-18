@@ -1241,7 +1241,7 @@ const NU_SECTIONS = [
   ["rest", "Other rows", null],
 ];
 const OTHER_SECTIONS = [
-  ["ready", "Ready to apply", "Apply starts the assistant (Claude) on that job's own site; nothing is submitted without your review."],
+  ["ready", "Ready to apply", "Start goes down this list in this order (Sort above); a row's Apply starts the assistant (Claude) on that job alone. Nothing is submitted without your review."],
   ["laptop", "Do on the laptop", () => `The homelab won't start these: the site refused its browser (a sign-in page with no way in), or asks for a captcha on every application (SmartRecruiters). ${onHomelab() ?
     "Start the assistant in NUauto on your laptop, or apply yourself." : "Start the assistant here, or apply yourself."}`],
   ["expired", "Closed postings", "Approved, but the posting's closing date has passed: the assistant skips them. Drop one (More) to clear it."],
@@ -1323,6 +1323,7 @@ screens.apply = async (view) => {
   let drawnRunning = null, drawnHomelab = "", drawnQueue = "";
   // Made once and moved into each redraw, so what you typed (and the focus) is never lost.
   const atMost = el("input", { type: "number", min: "1", id: "apply-n", testid: "apply-n", "aria-label": "At most this many", placeholder: "all" });
+  const otherMost = el("input", { type: "number", min: "1", id: "apply-other-n", testid: "apply-other-n", "aria-label": "At most this many", placeholder: "all" });
   const find = el("input", { type: "search", class: "grow", testid: "apply-search", "data-find": true,
     placeholder: SEARCH_HINT.replace("Search:", "Search this tab:"), "aria-label": "Search the jobs in this tab" });
   find.addEventListener("input", () => { terms = searchTerms(find.value); drawPane(); });
@@ -1596,17 +1597,53 @@ screens.apply = async (view) => {
         testid: `run-on-${k}`, text: label, onclick: () => { sessionStorage.setItem("runOn", k); drawPane(); } }))) : null;
   }
 
-  // The other tab's head, laid out like the week's: no limit here, how many are ready and sent, Run on, how Apply works
+  // The other tab's head, laid out like the week's: no limit here, how many are ready and sent, Run on, At most and Start
+  // (2026-12-18, my request: the assistant on the next N jobs by itself, the next as each ends: batch.py), How Start works
   function otherCard(d) {
     const s = d.sections, sent = s.applied.length + s.interview.length + s.interview2.length + s.accepted.length + s.rejected.length;
+    const there = onHomelab() || runOn() === "homelab";
     const where = onHomelab() ? "in a browser on the homelab, whose screen you watch and answer from here" :
-      "in its own terminal window and browser here" + (canRunThere() ? " (Run on: the homelab: on the homelab, you answer it on its screen)" : "");
+      runOn() === "homelab" ? "on the homelab, where you answer it on its screen (it opens here)" : "each in its own terminal window and browser here";
+    const b = onHomelab() || runOn() !== "homelab" ? d.batch : d.homelab_batch;
+    const rows = startRows(d, there);
+    const start = el("button", { class: "btn primary big", testid: "btn-start-other", disabled: !rows.length,
+      title: rows.length ? null : "Nothing is ready to apply here",
+      text: runOn() === "homelab" ? "Start on the homelab" : "Start the assistant", onclick: () => startOther(d) });
     return el("div", { class: "card", testid: "apply-other-head" },
-      el("h2", { text: "You can apply to as many as you like" }),
-      el("p", { class: "small muted", text: `${s.ready.length} ready · ${sent} applied · no weekly or total limit here` }),
-      canRunThere() ? el("div", { class: "row" }, runOnSwitch()) : null,
-      el("details", { class: "how" }, el("summary", { text: "How Apply works" }),
-        el("p", { class: "small muted", text: `Approved in the sheet is your go-ahead. Apply on a row starts the assistant (Claude) on that job's own site, ${where}; up to ${d.slots || 1} run side by side. It fills what your saved answers cover, guesses the rest and records each guess, then asks you everything at once before Submit. Nothing is submitted without your review.` })));
+      el("div", { class: "row between" }, el("div", {},
+        el("h2", { text: "You can apply to as many as you like" }),
+        el("p", { class: "small muted", text: `${s.ready.length} ready · ${sent} applied · no weekly or total limit here` })),
+        el("div", { class: "row" }, runOnSwitch(), b ? null : el("label", { class: "small muted" }, "At most ", otherMost), b ? null : start)),
+      b ? batchNote(b, there) : null,
+      el("details", { class: "how" }, el("summary", { text: "How Start works" }),
+        el("p", { class: "small muted", text: `Approved in the sheet is your go-ahead. Start runs the assistant (Claude) on the jobs in Ready to apply, in the order shown (At most: how many; empty: all of them), ${where}: up to ${d.slots || 1} at once, and each time you end one, the next starts. It skips a job that had an assistant already, one tagged free-response${there ? ", and the ones left for the laptop" : ""}, and waits while another assistant is on the same job site. A row's Apply starts it on that job alone. It fills what your saved answers cover, guesses the rest and records each guess, then asks you everything at once before Submit. Nothing is submitted without your review.` })));
+  }
+
+  // The rows Start goes through, as Ready to apply shows them (Sort; a search or kind of work doesn't narrow it); here
+  // (not the homelab) also the ones left for the laptop
+  function startRows(d, there) {
+    const lap = there ? [] : d.sections.laptop.filter((r) => r.was === "ready");
+    const busy = new Set([...(d.sessions || []), ...(d.homelab || [])].filter((x) => x.tab === "other").map((x) => x.row));
+    return sortRows([...d.sections.ready, ...lap], sortOf("other")).filter((r) => !busy.has(r.row)).map((r) => [r.row, r.url]);
+  }
+
+  async function startOther(d) {
+    const there = onHomelab() || runOn() === "homelab";
+    const r = await action("assist_batch", runArgs({ tab: "other", rows: startRows(d, there), n: otherMost.value || null }));
+    if (r) { pollSoon(45000); assistantsOnly(); }
+  }
+
+  // A Start going (here, or on the homelab when Run on says so): how far it is, and Stop
+  function batchNote(b, there) {
+    const parts = [`${b.started} of ${b.total} started`];
+    if (b.running) parts.push(`${b.running} running`);
+    if (b.starting) parts.push(`${b.starting} starting`);
+    parts.push(b.left ? "the next starts when one ends" : "the last ones are running");
+    return el("div", { class: "note accent", testid: "batch-note" },
+      el("div", { class: "row between" }, el("span", {}, el("b", { text: there && !onHomelab() ? "Start on the homelab: " : "Start: " }), parts.join(" · ")),
+        el("button", { class: "btn small", testid: "btn-batch-stop", text: "Stop", title: "Nothing more starts by itself; the assistants running now go on",
+          onclick: async () => { if (await action("assist_batch_stop", runArgs({}))) assistantsOnly(); } })),
+      b.last_out ? el("p", { class: "small muted", text: `Skipped row ${b.last_out.row}: ${b.last_out.why}` + (b.out > 1 ? ` (${b.out} skipped in all)` : "") }) : null);
   }
 
   function pastCard(d) {
@@ -1700,7 +1737,7 @@ screens.apply = async (view) => {
     let a;
     try { a = await api.get("/api/assistants"); } catch (e) { return; }
     if (mine !== reloads) return;
-    const keep = ["sessions", "slots", "homelab", "homelab_review", "linked", "queue"];
+    const keep = ["sessions", "slots", "homelab", "homelab_review", "linked", "queue", "batch", "homelab_batch"];
     for (const t of ["nuworks", "other"]) if (ok(data[t])) keep.forEach((k) => { data[t][k] = a[k]; });
     S.queue = a.queue || null;
     draw();

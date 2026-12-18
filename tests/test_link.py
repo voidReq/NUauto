@@ -295,6 +295,15 @@ try:
         page.goto(base + "/#/apply")
         page.click("[data-testid=tab-other]")
         page.click("[data-testid=apply-other-head] [data-testid=run-on-homelab]")         # (the same switch as Start's)
+        # its Start goes to the homelab (2026-12-18): there every slot is in use (the demo's sessions), so it waits, and
+        # its line here says how far it is, with Stop (which goes there too)
+        page.wait_for_selector("[data-testid=btn-start-other]:has-text('Start on the homelab')")
+        page.click("[data-testid=btn-start-other]")
+        page.wait_for_selector("[data-testid=toast]:has-text('Start is waiting on the homelab')")
+        page.wait_for_selector("[data-testid=batch-note]:has-text('Start on the homelab: 0 of')", timeout=20000)
+        assert page.locator("[data-testid=btn-start-other]").count() == 0
+        page.click("[data-testid=btn-batch-stop]")
+        page.wait_for_selector("[data-testid=btn-start-other]", timeout=20000)
         page.goto(base + "/#/company")
         page.wait_for_selector("[data-testid=section-nuworks-agent]")
         page.wait_for_selector("[data-testid$=-homelab-start]")

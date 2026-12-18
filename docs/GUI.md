@@ -116,7 +116,10 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  2026-10-22, my request).
                  A sheet tab's head: (NUworks) the week's count, Run on (this computer / the homelab, when linked), At most
                  and Start, How Start works folded; (the other tab, laid out the same, 2026-10-18, my request: "same
-                 buttons, same subtext") no limit, how many are ready and applied, Run on, How Apply works folded. Then one
+                 buttons, same subtext") no limit, how many are ready and applied, Run on, At most and Start (2026-12-18,
+                 my request: the assistant on the next N rows of Ready to apply in the order shown, into the free slots,
+                 the next as each ends: docs/REMOTE.md, THE QUEUE, Start; while one goes, its line "N of M started · K
+                 running" and Stop in their place), How Start works folded. Then one
                  toolbar: Search this tab (words, all must appear, any case, in company, title, notes, site, kind of work,
                  status, pay, place (a state's name finds its code: "virginia" finds "Richmond, VA"; 2026-11-03), and
                  (2026-11-04) the saved posting: its skills, functions, tag (in each row: jobs.search_view) and text (the
@@ -199,7 +202,7 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  Add a job (manage.py; a dialog): NUworks co-op or Other job, Approved or Proposed, link; a NUworks link
                  fills company / title / match from your job data (/api/sheet/lookup also says which tab a link belongs
                  in); the screen then shows the tab it went to.
-                 Homelab sessions are read through the link every 20 s (GET /api/assistants there: one cheap request,
+                 Homelab sessions are read through the link every 5 s (GET /api/assistants there: one cheap request,
                  no sheet read), else `nuauto assist sessions` over ssh every minute (after a start or a tap on one of its
                  screens: every second through the link, every 3 s over ssh, for 45 s; never in view or demo mode). On the homelab's own page and on the
                  linked laptop each assistant row shows its place in the queue (review.queue_view: starts next by itself /

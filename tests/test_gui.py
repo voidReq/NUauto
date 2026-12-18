@@ -519,7 +519,7 @@ try:
     assert get("/api/other")["ready"][0]["on_laptop"] is False
     # no tab yet: adding the first job makes it (headers, then the job as row 2)
     os.remove(other_file)
-    assert get("/api/other") == {"exists": False, "tab": "Other jobs", "ready": [], "applied": [], "rest": [], "sessions": [], "slots": 3, "homelab": [], "homelab_review": None, "linked": False}
+    assert get("/api/other") == {"exists": False, "tab": "Other jobs", "ready": [], "applied": [], "rest": [], "sessions": [], "slots": 3, "homelab": [], "homelab_review": None, "linked": False, "batch": None, "homelab_batch": None}
     assert post("/api/other/add", {"url": "https://jobs.example.net/2", "company": "Cinder", "title": "Intern"})["row"] == 2
     rows = json.load(open(other_file))["rows"]
     assert rows[0] == ["URL", "Company", "Title", "Status", "Notes", "Date"] and rows[1][3] == "Approved", rows
@@ -913,6 +913,13 @@ try:
         page.wait_for_selector("[data-testid=section-other-ready]")
         # (the first answer may be the rows read a moment ago; the sheet is read again behind it and the list follows)
         page.wait_for_selector("[data-testid=section-other-laptop]", state="detached")  # none: no section
+        # Start (2026-12-18): the assistant on the next N ready rows, here; the demo opens no terminal, so it says so
+        assert page.inner_text("[data-testid=btn-start-other]") == "Start the assistant"
+        assert page.locator("[data-testid=apply-other-head] [data-testid=apply-other-n]").count() == 1
+        page.fill("[data-testid=apply-other-n]", "2")
+        page.click("[data-testid=btn-start-other]")
+        page.wait_for_selector("[data-testid=toast]:has-text('Nothing started: this is the demo')")
+        assert page.locator("[data-testid=batch-note]").count() == 0 and get("/api/assistants")["batch"] is None
         page.click("[data-testid=tab-nuworks]")
         manual = get("/api/jobs?tab=nuworks")["sections"]["manual"]  # rows only you can finish on NUworks: a section of the same tab
         assert page.locator("[data-testid=section-nuworks-manual] li").count() == len(manual)
