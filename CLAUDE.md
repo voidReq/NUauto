@@ -222,6 +222,9 @@ COMPANY-SITE AGENT (`nuauto assist`; every rule: docs/ASSIST.md, read it before 
   only NUauto's {{NEW_PASSWORD}} / {{PASSWORD}} placeholders, never on the sign-ins in accounts.NEVER (Google, Microsoft,
   Apple, LinkedIn, GitHub, Northeastern, Duo, Bitwarden...). Bash only the answer-bank commands; reads only inside allowed paths, never secrets.
 - It guesses what my answers don't cover, records each guess, and asks me everything at once before Submit.
+- (2026-12-18, my request) Start on the internships tab runs it on the next N rows of Ready to apply by itself (on the
+  homelab or the laptop, as Run on says), keeping the slots full and starting the next as each session ends; same
+  queue rules (never a row that had a session), each session the same as its row's Apply (batch.py; docs/REMOTE.md).
 - (2026-11-12, my call: "so we don't have jobs going to still owed") After my Yes on a homelab session (its End menu
   carries the answer: End: it went through / not submitted, no second question), a NUworks job's NUworks side is sent
   by itself: apply.submit_nuworks_side, no window, nobody to ask; NUworks busy = queued, the timer retries

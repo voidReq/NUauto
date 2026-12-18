@@ -100,7 +100,10 @@ c3 = dict(cands[0])
 assert c3.pop("row_url") == next(r.url for r in main_rows if r.number == 3)  # the sheet row's own link (Drop checks it)
 assert c3 == {"tab": "jobs", "row": 3, "url": "https://beta.icims.com/job/1", "host": "beta.icims.com", "company": "Co3",
               "title": "Intern", "closes": TODAY + timedelta(days=2), "match": 50, "laptop": False, "laptop_site": None,
-              "hand": False, "site": False}
+              "hand": False, "site": False, "free": False}
+# the free-response tag (assist.FREE_MARK) shows as "free" (Start leaves such a row out: batch.pick)
+fc = remote.candidates([], [row(4, "Approved", "https://jobs.lever.co/a/4", "match 60% | " + assist.FREE_MARK)], None, TODAY)
+assert [c["free"] for c in fc] == [True]
 # the laptop mark in a row's Notes (assist.LAPTOP_MARK) shows as "laptop" on that candidate, on either tab
 laptop_notes = ext("acme.wd5.myworkdayjobs.com") + " | match 80% | " + assist.LAPTOP_MARK + " (why)"
 lc = remote.candidates([row(2, "Needs Human", notes=laptop_notes), row(3, "Needs Human", notes=ext("b.example") + " | match 70%")],

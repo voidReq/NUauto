@@ -88,6 +88,8 @@ Company-site agent
 Homelab
   remote.py       the assistant's queue (candidates, plan, auto, start), claims (claim, claimed, claim_on_homelab), the
                   NUworks turn (nuworks_turn, take_turn, give_turn), record_outcome().
+  batch.py        (both machines) the internships tab's Start: the next N rows into the free slots, the next as each ends
+                  (begin, pick on remote.plan, pending, finished, view; local/assist_batch.json). gui.batch_tick drives it.
   review.py       pairing devices (make_pairing, pair, device, unpair; the glasses' widget_token, note_recipient) and the
                   assistant sessions' screens (session, act, end_session, answer_approval, queue_view, start_now).
   screen.py       a virtual screen per assistant slot (Xvfb, x11vnc, websockify + noVNC), a view of it, screenshot().
@@ -198,7 +200,8 @@ STATE ON DISK (STATE_DIR = repo root; app-data folder when packaged; a temp fold
           answers_other.json, answers_gone.json, answers.lock, long_answers.json (answers.keep_long), accounts.json, accounts.lock, share_base.json (laptop).
           Google: token.json, google_login.txt, client_secret.json, gmail_token.json, gmail_login.txt, discord_webhook.txt.
           NUworks: session_cookies.json, browser_profile/, browser_profile.lock. Assistant: assist_profile/ (+ _2, _3),
-          assist_slot<N>.lock, assist_sites/, assist_rows/, resume.pdf, transcript.pdf (the homelab's copies).
+          assist_slot<N>.lock, assist_sites/, assist_rows/, assist_batch.json (each machine's own Start: batch.py, never
+          synced), resume.pdf, transcript.pdf (the homelab's copies).
           Homelab only: web_secret.txt, review_devices.json, review_pair.json, screen<N>.json, assist_auto.json,
           assist_claims/, nuworks_turn.json, deployed.json; ~/nuauto-notes (copy of your writeups). Laptop only:
           homelab_link.json. gui.lock: whichever machine serves the page. (Glasses devices and codes live in
@@ -269,6 +272,8 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_remote    remote.py: queue (SmartRecruiters rows: laptop_site), claims, nuworks_turn, assist.run's claim step, run_locked's
                  ends (laptop.json); gui.row_view's laptop chip; Today's internship items (gui.intern_todo, gui.focus); the
                  homelab read, /api/assistants, sessions_ended, closing_hide
+  test_batch     batch.py and gui.batch_tick / batch_begin / batch_end (starts stood in for), gui.queue_info read again
+                 when a session takes or lets go of a slot
   test_review    review.py and the homelab app's handler rules, sessions' backend
   test_screen    screen.py commands, address rules; one real start / stop where Xvfb etc. are installed
   test_share     answer banks, settings, logins both machines share (sync.share)
