@@ -274,8 +274,8 @@ def _screen(gui, sid, q, client):
         out = waiting()
     elif name == "session" and re.fullmatch(r"[1-9]/[0-9a-f]{16}", rest):
         out = session(*rest.split("/"), talk_ok=client >= VOICE_PROTOCOL)
-    elif name in ("submit", "drop") and re.fullmatch(r"[1-9]/[0-9a-f]{16}", rest):
-        out = {"submit": submit, "drop": drop}[name](*rest.split("/"))
+    elif name in ("submit", "drop", "allok") and re.fullmatch(r"[1-9]/[0-9a-f]{16}", rest):
+        out = {"submit": submit, "drop": drop, "allok": all_ok}[name](*rest.split("/"))
     elif name == "reply" and re.fullmatch(r"[1-9]/[0-9a-f]{16}/[0-9a-f]{12}", rest):
         out = reply(*rest.split("/"))
     elif sid == "start":
@@ -685,15 +685,15 @@ def session(slot, key, talk_ok=False):
     elif word == "waiting":
         lines.append(("It needs your answer: hold the ring and talk, let go when done (or reply on your phone)."
                       if can_talk else "It needs a typed answer: reply on your phone (NUauto's page).") +
-                     " All fine? Tap, then All OK, submit.")
+                     " All fine? All OK, submit: read its list, then hold.")
         if talk_ok and not can_talk:
             lines.append(voice.unavailable() or "")
     if v.get("message"):
         lines += ["", v["message"]]
     actions = []
-    if word == "waiting":  # the end list's answer, the same every time: the homelab's own words (review.ALL_OK)
-        actions.append({"label": "All OK, submit", "act": {"do": "session", "op": "all_ok", **base},
-                        "confirm": "Tell it all OK, submit? (It asks before Submit.)", "icon": "\u221a"})
+    if word == "waiting":  # the end list's answer, the same every time: the homelab's own words (review.ALL_OK); since
+        # 2026-12-18 also the go-ahead for its Submit, so a hold on its own screen, as Approve submit (all_ok)
+        actions.append({"label": "All OK, submit", "go": f"allok/{slot}/{key}", "icon": "\u221a"})
     if can_talk:
         actions.append({"label": "Answer by voice" if word == "waiting" else "Tell it something by voice",
                         "voice": talk(slot, key)})
@@ -869,6 +869,34 @@ def submit(slot, key):
     return {"title": title, "kind": "text", "text": text, "read_to_end": long_,
             "hold": {"label": "approve the submit", "act": {"do": "session", "op": "approve", **base}},
             "actions": [decline, back], "poll": 4}
+
+
+def all_ok(slot, key):
+    """All OK, submit (2026-12-18, your request: "make those one thing"): its end list, whole, then a hold, as Approve
+    submit: it is the go-ahead for its Submit too (assist.take_all_ok), and the session then ends by itself."""
+    review = _review()
+    s = _session(slot, key)
+    if not s:
+        return gone()
+    v = review.view(s)
+    title = f"All OK, submit? {v.get('company') or ''}"
+    back = {"label": "Back", "local": "back"}
+    if v["status"] != "waiting":
+        return {"title": title, "kind": "text", "text": "It isn't waiting for your answer now (it moved on).",
+                "actions": [back], "poll": 4}
+    gap = f"\n{RULE}\n" if _UNICODE.get() else "\n\n"
+    text = glyphs(f"{v.get('message') or '(its message is not readable here: see your phone)'}{gap}All OK: every guess as "
+                  "it is. It then submits without asking you again (only if something changed first), ends the session "
+                  "and marks the row.")
+    if size(text) > TEXT_LONG - 120:
+        return {"title": title, "kind": "text", "text": "Its list is too long for the glasses to show whole. All OK, "
+                "submit on your phone (NUauto's page).", "actions": [back], "poll": 4}
+    long_ = len(text) > SHORT_TEXT
+    text += ("\n\nRead to here? To submit: hold the ring 1 s, then let go." if long_ else
+             "\n\nTo submit: hold the ring 1 s, then let go.")
+    return {"title": title, "kind": "text", "text": text, "read_to_end": long_,
+            "hold": {"label": "all OK, submit", "act": {"do": "session", "op": "all_ok", "slot": int(slot), "key": key}},
+            "actions": [back], "poll": 4}
 
 
 def drop(slot, key):
@@ -1072,16 +1100,18 @@ def session_act(body):
             raise gui.Refused(NOT_NOW.get(word, "Not sent: the session moved on."))
         post["text"] = c["text"]
     if op == "all_ok":  # (review.ALL_OK, typed by the homelab: only while it waits for your answer)
+        if not body.get("held"):  # (it approves the Submit too: a hold, as Approve)
+            raise gui.Refused("All OK, submit takes a hold on the glasses (or your phone).")
         s = _session(slot, key) if str(slot).isdigit() else None
         word = review.status(s)[0] if s else None
         if s and word != "waiting":
             raise gui.Refused(NOT_NOW.get(word, "Not sent: it isn't waiting for your answer now."))
     r = gui.assistant_post(post)
     message = str(r.get("message") or "")
-    if op == "all_ok":  # (stays on the session's screen: its next read shows it at work, then its Submit to approve)
+    if op == "all_ok":  # (back on the session's screen: its next read shows it at work, then the session ending)
         if config.DEMO and message.startswith("Could not do that"):
             message = "The demo has no assistant to type into: on your homelab, this types it in."
-        return {"toast": line(message, TOAST_MAX) or "Not sent.", "back": False}
+        return {"toast": line(message, TOAST_MAX) or "Not sent.", "back": message.startswith("Sent")}
     if op == "reply":
         if message == "Sent.":
             with _clips_lock:

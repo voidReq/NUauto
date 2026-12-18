@@ -197,6 +197,22 @@ THE HOMELAB (remote.py, review.py, link.py, screen.py, deploy.py, sync.py; gui.p
   it; an Approve after something was typed meanwhile is refused; a question whose hook died becomes a pass, never a lost
   answer. The browser tool writes only in the run's browser/ folder | assist.pre_hook, open_approval, remote_decision,
   take_grant, withdraw, session; review.answer_approval, hook_alive | test_assist, test_review
+- All OK, submit as the go-ahead for the Submit (2026-12-18, my request: "make it automatically make those one thing"):
+  your tap (the page, or a hold on the glasses) writes a pass (all_ok.json, mode 600) with the page it is on and what is
+  typed in it (typed_print); the guard lets one Submit button click through with it, for assist.ALL_OK_TTL (15 min),
+  only on that page, nothing typed since, every guess answered, nothing typed with no answer behind it; a key or Enter,
+  anything else, or a second click: used up, and the guard asks as before (the question says why). Typing or another
+  page withdraws it. The agent can't write it (no Write tool; Bash only the answer bank) | assist.arm_all_ok,
+  take_all_ok, pre_hook, withdraw; review.act (all_ok) | test_assist, test_review
+- The end after a Submit (2026-12-18, my request: "have agents end sessions automatically if it goes through"): only
+  the agent's `submitted "<words>"`, and only when a Submit you approved has run in this run (its PostToolUse after the
+  guard let it, or after your yes in the laptop's terminal), a snapshot was taken after it, the words are on that page,
+  were not on the page before the Submit, and say it went through (not an error); then it is End: it went through
+  (END_FILE, auto, by the assistant): the agent is stopped (continue: false) and the session ended (homelab: /exit in
+  tmux; laptop: SIGTERM to the launcher's own Claude Code, only while that pid is still Claude Code). Anything less: the
+  session stays, you end it as before. On the laptop the launcher reads only such an auto answer | assist.submit_may_run,
+  submit_ran, keep_page, report_submitted, end_after_submit, auto_end, end_main, stop_claude, start_claude, run_locked |
+  test_assist, test_remote
 - NUauto's page on the homelab (gui.serve_remote inside nuauto-web; "remote_app" or "remote_assist"): web_listen_host only
   (the Tailscale IP, port 8766, not the tunnel's; refused when unset or every address), paired devices only (one-time
   pairing link, 10 min; a random key in an HttpOnly SameSite=Strict cookie, only its hash kept), its own Host, every POST
@@ -275,8 +291,9 @@ THE GLASSES (glasses.py, glasses/ (the Even Hub app); gui.py's /api/glasses/* in
   terminal asks | glasses.TALK_STATES, session, session_act (op reply) | test_glasses
 - All OK, submit (the page's button, the glasses' action) types only the homelab's own words, "all ok, submit", and only
   while the session waits for your answer: never while it asks to Submit (typing would withdraw that question), while
-  Claude Code's terminal asks, or while it works; the guard still asks before the Submit | review.ALL_OK, act (all_ok);
-  glasses.session, session_act | test_review, test_glasses
+  Claude Code's terminal asks, or while it works. Since 2026-12-18 it is also the go-ahead for its next Submit click
+  (THE HOMELAB, All OK as the go-ahead), so on the glasses it is its own screen (its whole list) and a hold, never a tap,
+  as Approve submit | review.ALL_OK, act (all_ok); glasses.session, all_ok, session_act (held) | test_review, test_glasses
 - What is sent is only what you read first: the glasses send a clip id; the text is the homelab's own, kept in memory for
   that device and that session only, for CLIP_KEEP_S; a clip used on another session or device, or gone, sends nothing;
   only a tap on Send sends, never the hold or the let-go | glasses.keep_clip, _clip, reply, session_act | test_glasses,

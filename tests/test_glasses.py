@@ -356,25 +356,32 @@ try:
     beacon = next(i["go"] for i in screen("waiting")["items"] if i["label"] == "Beacon Systems: answer it")
     o1 = screen(beacon)
     assert "talk" not in o1 and not any(a.get("voice") for a in o1["actions"])     # (an older app: no voice)
-    assert "It needs a typed answer" in o1["text"] and "All fine? Tap, then All OK, submit." in o1["text"]
+    assert "It needs a typed answer" in o1["text"] and "All fine? All OK, submit: read its list, then hold." in o1["text"]
     slot, skey = beacon.split("/")[1:]
-    # All OK, submit: first on a session waiting for your answer (any app: a plain act, with a Yes / No); the words are
-    # the homelab's own (review.ALL_OK), never text from the glasses
+    # All OK, submit: first on a session waiting for your answer; the words are the homelab's own (review.ALL_OK), never
+    # text from the glasses. Since 2026-12-18 it is the go-ahead for its Submit too: its own screen (the list, whole),
+    # then a hold, as Approve submit; a tap never sends it
     ok = o1["actions"][0]
-    assert ok["label"] == "All OK, submit" and ok["act"] == {"do": "session", "op": "all_ok", "slot": int(slot),
-                                                             "key": skey} and ok["confirm"].startswith("Tell it all OK"), ok
-    assert act(ok["act"]) == {"toast": "The demo has no assistant to type into: on your homelab, this types it in.",
-                              "back": False}                            # (the demo's sessions have no terminal)
-    assert "ended" in act({**ok["act"], "key": "0" * 16}, expect=409)["error"]
+    assert ok == {"label": "All OK, submit", "go": f"allok/{slot}/{skey}", "icon": "\u221a"}, ok
+    ao = screen(ok["go"])
+    assert ao["title"].startswith("All OK, submit?") and "submits without asking you again" in ao["text"], ao
+    assert ao["hold"] == {"label": "all OK, submit", "act": {"do": "session", "op": "all_ok", "slot": int(slot), "key": skey}}
+    assert ao["text"].rstrip().endswith("hold the ring 1 s, then let go.") and ao["actions"] == [{"label": "Back", "local": "back"}]
+    assert "hold" in act(ao["hold"]["act"], expect=409)["error"]          # a tap's act (no hold): refused
+    assert act({**ao["hold"]["act"], "held": True}) == {"toast": "The demo has no assistant to type into: on your homelab, "
+                                                        "this types it in.", "back": False}   # (the demo's sessions have no terminal)
+    assert "ended" in act({**ao["hold"]["act"], "held": True, "key": "0" * 16}, expect=409)["error"]
+    assert screen(f"allok/{slot}/" + "0" * 16)["title"] == "Ended"
     o2 = screen(beacon, v=2)
     assert o2["talk"] == {"slot": int(slot), "key": skey}, o2
     assert o2["actions"][1] == {"label": "Answer by voice", "voice": o2["talk"]} and "hold the ring and talk" in o2["text"]
-    assert o2["actions"][0]["label"] == "All OK, submit" and "All fine? Tap, then All OK, submit." in o2["text"]
+    assert o2["actions"][0]["label"] == "All OK, submit" and "All fine? All OK, submit: read its list, then hold." in o2["text"]
     assert "talk" not in screen(sid, v=2)                                       # (a Submit waits there: not now)
     assert not any(a["label"] == "All OK, submit" for a in screen(sid, v=3)["actions"])   # (nor All OK: it would withdraw
     sslot, skey2 = sid.split("/")[1:]                                                       # the Submit's question)
-    assert "approve or decline it first" in act({"do": "session", "op": "all_ok", "slot": int(sslot), "key": skey2},
-                                                expect=409)["error"]
+    assert "approve or decline it first" in act({"do": "session", "op": "all_ok", "slot": int(sslot), "key": skey2,
+                                                 "held": True}, expect=409)["error"]
+    assert "isn't waiting for your answer" in screen(f"allok/{sslot}/{skey2}")["text"]   # (its screen says so too)
     pcm_headers = {**bearer(KEY), "Content-Type": "application/octet-stream", "X-NUauto": "1"}
 
     def clip(pcm, q=None, headers=None, expect=200, to=(slot, skey)):

@@ -76,6 +76,11 @@ times out (60 s; the homelab waits longer for my tap) blocks (hooks' "onFailure"
   (assist.review_lines): the guesses I haven't answered, the ones I changed, how many I confirmed, values typed with no
   saved answer or guess behind them (the guard's own record, assist.record_typed), the cover letter's name and size, and
   "counts toward your weekly limit" on a NUworks row.
+- (2026-12-18, my request: "the agent triggers a review, and i all ok it, and it submits/ends session/updates
+  spreadsheet") On the homelab, your All OK, submit on its end list (the page, the glasses) is that review: the guard
+  lets its next Submit button click through without asking (assist.take_all_ok: one click, the page it was on when you
+  tapped, nothing typed since, every guess answered, nothing typed with no answer behind it, within 15 minutes; else it
+  asks as before, saying why). The agent records your "all ok" and clicks Submit at once (the prompt).
 - Doesn't ask (my calls, 2026-10-10): a sign-in / create-account page's own "Submit" / "Confirm" and Enter there
   (assist.sign_in_page: the latest snapshot has a password box and only account boxes; any other question on the page
   and it asks again); the job posting's own "Apply" / "Apply now" and Enter there (assist.posting_page: the row's link,
@@ -201,6 +206,16 @@ SIDE BY SIDE (2026-10-10, my call)
 THE END, AND THE HOMELAB'S APPROVALS
 - After I /exit, the launcher asks "did you press Submit?": y = Applied (dated today; a NUworks-tab row counts toward
   the weekly limit), n = the row stays. The agent never touches the sheet.
+- It ends by itself after a Submit that went through (2026-12-18, my request: "have agents end sessions automatically if
+  it goes through"), on both machines: after a Submit I approved, the agent snapshots the page and, if the site confirms
+  it, runs `submitted "<the page's words>"` (assist.report_submitted). Code checks a Submit I approved ran in this run
+  (submit_ran: its PostToolUse), a snapshot came after it, the words are on that page (page.txt), weren't on the page
+  before the Submit (page_before_submit.txt) and say it went through (CONFIRMED_RE, not NOT_CONFIRMED_RE). Then it is my
+  "it went through" (END_FILE with auto, by the assistant): the agent stops at once (continue: false), and end_main ends
+  the session (homelab: /exit in tmux as for a site left for the laptop; laptop: SIGTERM to the launcher's own Claude
+  Code, CLAUDE_PID; it exits cleanly). The launcher marks the row as after my y (Applied, a NUworks job's NUworks side
+  next; a Still owed row's company site done), says "Ended by itself" (Discord on the homelab, with the site's words).
+  An error, no clear confirmation, or a refused `submitted`: the session stays, I end it as before.
 - Homelab: a Submit-type action has no terminal to ask in. The guard puts it on NUauto's page (a screenshot, and
   Discord), and waits up to 9 minutes for my tap. Decline or no answer blocks it. A late Approve is a pass for that
   one action, on that page, with the same typed values, for 10 minutes. Anything typed meanwhile, or another page, voids

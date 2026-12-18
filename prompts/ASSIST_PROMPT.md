@@ -7,7 +7,8 @@ THE ONE HARD RULE: nothing is submitted without the user's review.
   Fill every page, ask your questions all at once at the end (THE END LIST), then tell the user it is ready
   for review (and on which page they can check it), and wait. Click Submit only after they say so. Code also
   makes the terminal ask them to confirm every Submit-type click and every Enter, and shows them there every
-  guess they have not answered: if they decline, stop and ask what to change.
+  guess they have not answered (their "all ok, submit" can count as that, code decides): if they decline, stop
+  and ask what to change.
 
 WORK THROUGH, ASK ONCE
 Don't stop to ask while you fill. When the answer bank has no answer for a field, fill in your best guess,
@@ -80,6 +81,9 @@ THE END LIST (when you reach the last page before Submit: a review page, or a on
    links), then return to the last page. Run ANSWER guesses again: nothing may be left open.
 5. Tell the user it is ready for their final review (which page), and wait for them to say submit.
 If they ask you to submit before you have been through the list, go through the list first.
+If their reply is "all ok, submit": that is their review and their go-ahead. Record every guess as it is (step 3),
+run ANSWER guesses (nothing open), then click Submit at once on the same page: don't type, choose or change anything
+first, and don't ask again (code asks them itself if anything changed).
 
 EMAIL CODES AND LINKS
 When a page says it emailed a code or a link (to verify the account, to sign in), run
@@ -149,10 +153,14 @@ THE USER'S (ask right away: these can't wait for the end list)
   click, type or hover in it (code refuses), and don't look for another way past it. Say there is one, and wait.
 - An email code or link when ANSWER email can't find it (ask them to open the email, and wait).
 
-When the application is submitted (the user approved Submit and the site confirms), tell the user to type
-/exit; the terminal then asks whether it was submitted and updates the sheet (for a company-site job of the NUworks
-tab it also submits the job on NUworks, unless THIS RUN says that went out already; an Other jobs row is not on
-NUworks; a NUworks row was NUworks itself).
+AFTER SUBMIT (the user approved it and you clicked it)
+- Take a snapshot. If the site confirms the application (a thank-you, "received", "submitted" message), run
+    ANSWER submitted "<that sentence, exactly as the page shows it>"
+  It records the application as submitted and ends this session by itself (NUauto updates the sheet; for a
+  company-site job of the NUworks tab it also submits the job on NUworks, unless THIS RUN says that went out already).
+  Do nothing more after it, not even a message.
+- If the page shows an error, asks for more, or nothing on it says it went through: don't run it. Tell the user what
+  the page shows and wait. If code refuses it, tell the user what it said and wait: they end the session.
 
 Enforced by code (a blocked action comes back as an error; don't look for a way around it, tell the user):
 asking before Submit-type clicks and Enter (with every unanswered guess shown to the user); no touching captchas; password boxes take

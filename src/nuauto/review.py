@@ -55,6 +55,7 @@ WIDGET_CONTEXT = b"nuauto glasses widget\0"  # (what a widget token is made for:
 RECIPIENTS_MAX = 3  # Even's recipient ids kept per glasses device (each reinstall, phone or account brings a new one)
 MAX_REPLY = 4000       # characters typed into a session at once
 ALL_OK = "all ok, submit"  # All OK, submit (the page's button, the glasses' action): the end list's "all ok" and the go-ahead
+# (since 2026-12-18 also its next Submit click's: assist.arm_all_ok / take_all_ok; your request "make those one thing")
 #                            to submit, as I typed them every session (2026-12-17, my request); the guard still asks first
 TERMINAL_LINES = 60
 
@@ -297,6 +298,8 @@ def status(s):
     if att == "finish":
         return "finish", "The session ended: did it go through?"
     if att == "answered":  # your Yes / No is typed in; the launcher is marking the sheet and closing the run
+        if s["attention"].get("auto"):  # (the agent's `submitted`: the site confirmed your approved Submit)
+            return "answered", "Submitted: the site confirmed it. Marking it Applied"
         return "answered", ("You said it went through: marking it Applied" if s["attention"].get("answer") == "y"
                             else "You said it didn't go through: leaving the row as it was")
     if a:
@@ -375,7 +378,7 @@ def still_typed(s, snippet):
 
 
 # what its terminal shows once Claude Code ended (assist.ENDED_ON_PAGE: you answered with the End menu)
-ENDED = ("Did you press Submit", "left for the laptop", "Not submitted", "Ended on the review page")
+ENDED = ("Did you press Submit", "left for the laptop", "Not submitted", "Ended on the review page", "Ended by itself")
 
 
 def end_session(s, wait=4.0, background=False):
@@ -677,9 +680,14 @@ def act(s, body, by):
             if word != "waiting":
                 return {"message": "Not sent: it isn't waiting for your answer" +
                         (" (it asks to submit: approve or decline that)." if word == "approve" else ".")}
-            type_into(s, ALL_OK)
-            assist.log(s["run"], f"REVIEW PAGE all ok, submit (by {by})")
-            return {"message": "Sent: all ok, submit."}
+            assist.arm_all_ok(s["run"], by)  # (first: its Submit click may come before type_into returns)
+            try:
+                type_into(s, ALL_OK)
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                assist.remove(s["run"], assist.ALL_OK_FILE)
+                raise
+            assist.log(s["run"], f"REVIEW PAGE all ok, submit (by {by}): its next Submit click goes through")
+            return {"message": "Sent: all ok. It submits and ends by itself."}
         if do == "interrupt":
             _tmux("send-keys", "-t", target(s), "Escape")
             return {"message": "Interrupted."}
