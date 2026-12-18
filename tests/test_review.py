@@ -582,9 +582,18 @@ try:
         # it asks to Submit, it would withdraw that question; while it works it has asked nothing)
         reset("waiting")
         r = tap({"do": "all_ok"})
-        assert J(r)["message"] == "Sent: all ok, submit." and typed_laptop == [(1, review.ALL_OK, False)], (r[2], typed_laptop)
+        assert J(r)["message"] == "Sent: all ok. It submits and ends by itself." and typed_laptop == [(1, review.ALL_OK, False)], \
+            (r[2], typed_laptop)
         assert review.ALL_OK == "all ok, submit"
-        assert "REVIEW PAGE all ok, submit (by Phone)" in open(os.path.join(run, "actions.log")).read()
+        assert "REVIEW PAGE all ok, submit (by Phone): its next Submit click goes through" in open(os.path.join(run, "actions.log")).read()
+        # (2026-12-18) it is the go-ahead for its next Submit click too: armed first (assist.take_all_ok uses it, once)
+        armed_ = assist.read_json(os.path.join(run, assist.ALL_OK_FILE))
+        assert armed_["by"] == "Phone" and armed_["until"] > time.time() + 600, armed_
+        os.remove(os.path.join(run, assist.ALL_OK_FILE))
+        review.type_into = lambda sess, text: (_ for _ in ()).throw(ValueError("its terminal shows bash now"))
+        r = tap({"do": "all_ok"})                                        # not typed in: no go-ahead left behind
+        assert "Could not do that" in J(r)["message"] and not os.path.exists(os.path.join(run, assist.ALL_OK_FILE)), r[2]
+        review.type_into = fake_type
         for kind, approval_on, said in (("approve", True, "(it asks to submit: approve or decline that)"),
                                         ("approve", False, "Not sent: Claude Code is asking"),
                                         ("working", False, "Not sent: it isn't waiting for your answer."),
@@ -592,6 +601,7 @@ try:
             reset(kind, approval_on)
             r = tap({"do": "all_ok"})
             assert said in J(r)["message"] and typed_laptop == [], (kind, approval_on, r[2], typed_laptop)
+            assert not os.path.exists(os.path.join(run, assist.ALL_OK_FILE))
 
         # End: do it on the laptop (the session's working or waiting for you): marked, then /exit typed
         reset("waiting")
@@ -1013,7 +1023,7 @@ try:
             assert page.locator(".more .menu").count() == 0
             # All OK, submit (it waits for your answer): the end list's answer, typed in as the homelab's own words
             page.click("[data-testid=as-all-ok]")
-            page.wait_for_selector("[data-testid=toast]:has-text('Sent: all ok, submit.')")
+            page.wait_for_selector("[data-testid=toast]:has-text('Sent: all ok. It submits and ends by itself.')")
             assert typed_in_browser[-1] == (1, review.ALL_OK), typed_in_browser
             assert "REVIEW PAGE all ok, submit (by Test Browser)" in open(os.path.join(run, "actions.log")).read()
             # a slot nobody runs in (or a session that just ended): back to Apply's Assistants tab, with a toast

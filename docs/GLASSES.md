@@ -87,8 +87,10 @@ SCREENS
   and a run's question. A session: what it says, and its actions: Review and approve submit, Decline submit, the End
   menu (it went through, not submitted, drop it (why), requires free-response, do it on the laptop) or the finish
   question. After your answer, until the agent picks it up, it says "Submit answered". Waiting for your answer: "All OK,
-  submit" first in its actions (2026-12-17, my request: "every session i need to say that"; a Yes / No, then the homelab
-  types "all ok, submit" in, as the page's All OK, submit: review.ALL_OK; the guard still asks before the Submit), then
+  submit" first in its actions (2026-12-17, my request: "every session i need to say that": the homelab types "all ok,
+  submit" in, as the page's All OK, submit: review.ALL_OK). Since 2026-12-18 it is also the go-ahead for its Submit
+  (docs/REMOTE.md), so it opens its own screen (allok/<slot>/<key>): its whole list, read to the end when long, then hold
+  the ring 1 s, as Approve submit; over 4000 characters: on the phone. It then submits and ends by itself. Then
   "Answer by voice" ("Tell it something by voice" while it works), and a hold talks (VOICE).
 - Your answer (reply/<slot>/<key>/<clip>): YOU SAID and what Whisper heard; Send it, Say it again, Add more, Cancel:
   send nothing. A hold adds to it.

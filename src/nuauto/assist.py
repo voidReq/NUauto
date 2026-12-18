@@ -67,7 +67,7 @@ SUBMIT_RE = re.compile(r"^\s*(submit|submit (my |your |the )?application|send( m
                        r"finish|complete( my)? application|confirm( and submit)?)\s*$", re.I)
 ENTER_KEYS = {"enter", "numpadenter", "return"}
 BASH_COMMANDS = {"answer", "guess", "guesses", "save", "once", "confirm", "alias", "blank", "email", "wait", "link-login",
-                 "letter", "past"}
+                 "letter", "past", "submitted"}
 MAX_ANSWER = 300  # one line; enough for a "30 word limit" answer, not an essay (an essay is typed into its field)
 MAX_WHY = 200     # a guess's reason: a few words
 REF_LINE = re.compile(r'^(?P<indent>\s*)-\s+(?P<role>[a-z]+)(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?P<attrs>[^\n]*?)\[ref=(?P<ref>[^\]\s]+)\](?P<tail>[^\n]*)$')
@@ -1012,10 +1012,14 @@ def _bank(argv):
     with state_file(os.path.join(d, "state.json")) as state:
         b = Bank(other=state.get("tab") == "other")
         entries = b.entries
-        if a.cmd not in ("guesses", "letter") and not (a.label or "").strip():
+        if a.cmd == "submitted" and not (a.label or "").strip():
+            out = {"error": "submitted needs the page's confirmation words, in quotes."}
+        elif a.cmd not in ("guesses", "letter") and not (a.label or "").strip():
             out = {"error": f"{a.cmd} needs the field's label."}
         elif a.cmd == "past":
             out = past_answers(a.label)
+        elif a.cmd == "submitted":
+            out = report_submitted(state, d, a.label)
         elif a.cmd == "letter":
             out = draft_letter(state, a.para)
         elif a.cmd == "guesses":
@@ -1311,11 +1315,15 @@ def hook(kind):
             response, changed = redact(response, accounts.passwords(state["password_sites"]))
         with open(os.path.join(d, "last_response.json"), "w") as f:  # for debugging the guard (local log folder)
             json.dump(response, f)
-        update_after(state, tool, "\n".join(strings(response)))
+        text = "\n".join(strings(response))
+        submit_ran(d, state, tool, inp)  # (before this reply's page is kept: the page after the Submit is a newer one)
+        update_after(state, tool, text)
+        keep_page(d, state, text)
         clear_attention(d)
         out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": response,
                                       "updatedMCPToolOutput": response}} if changed else {}
-        stop = leave_for_laptop(d, state)  # (homelab) a SmartRecruiters page: the agent stops, the session ends
+        # (homelab) a SmartRecruiters page: the agent stops, the session ends; or it reported the site's confirmation
+        stop = leave_for_laptop(d, state) or end_after_submit(d, state)
         if stop:
             out.update({"continue": False, "stopReason": stop})
         if out:
@@ -1328,13 +1336,20 @@ def pre_hook(d, tool, inp):
     with state_file(os.path.join(d, "state.json")) as state:
         verdict, why = decide(state, tool, inp)
         pending = None
+        submit_type = verdict == "ask" and tool != "Bash"  # (a Bash ask is link-login: no application goes out)
         if verdict == "ask" and config.IS_SERVER:
             target = approval_target(state, tool, inp)
             grant = take_grant(d, target, state)
             if grant:
                 verdict, why = "allow", f"approved on the review page by {grant.get('by') or 'you'}"
+            elif submit_type and (ok := take_all_ok(d, state, tool, target))[0]:
+                verdict, why = "allow", f"approved on the review page by {ok[0].get('by') or 'you'}: All OK, submit"
             else:
+                if submit_type and ok[1]:
+                    why += f"\n(Your All OK, submit did not cover this: {ok[1]}.)"
                 pending = open_approval(d, state, target, why)
+        if submit_type:  # it may run now (allowed, or once you say yes): its page as it was, for `submitted` later
+            submit_may_run(d, state, tool, inp)
         if config.IS_SERVER and verdict != "deny" and pending is None and changes_page(tool, inp):
             withdraw(d)  # what you were asked about is not what is on the page any more
         if verdict != "deny" and tool.split("__")[-1] in INPUT_TOOLS:
@@ -1370,6 +1385,10 @@ GRANT = "grant.json"         # your Approve after the guard stopped waiting: tha
 SHOT = "approval.png"        # the screen when it asked (the review page shows it)
 WAIT = 540                   # seconds the guard waits for your answer (Claude Code's own hook limit is 600 by default)
 GRANT_TTL = 600              # seconds a late Approve stays good for
+# (2026-12-18, your request: "make it automatically make those one thing") Your All OK, submit on the end list (the review
+# page, the glasses): the go-ahead for its next Submit click too, so it isn't asked again (take_all_ok).
+ALL_OK_FILE = "all_ok.json"
+ALL_OK_TTL = 900             # seconds All OK, submit stays good for (the agent records every answer first)
 
 
 @contextmanager
@@ -1443,11 +1462,11 @@ def withdraw(d):
     """The page changes: a question the guard stopped waiting on, and any pass from it, no longer count."""
     with approval_lock(d):
         a = read_json(os.path.join(d, APPROVAL))
-        gone = [n for n in (GRANT,) if os.path.exists(os.path.join(d, n))]
+        gone = [n for n in (GRANT, ALL_OK_FILE) if os.path.exists(os.path.join(d, n))]
         if a and not a.get("waiting"):
             remove(d, APPROVAL, SHOT)
             gone.append(APPROVAL)
-        remove(d, GRANT)
+        remove(d, GRANT, ALL_OK_FILE)
     if gone:
         log(d, "the open Submit question / pass was withdrawn: the page changed after it was asked")
 
@@ -1467,6 +1486,50 @@ def take_grant(d, target, state):
             return None
         remove(d, GRANT)
         return g
+
+
+def arm_all_ok(d, by):
+    """(the review page: All OK, submit) The go-ahead for this session's next Submit click: on the page it is on now,
+    with what is typed in it now (typed_print), for ALL_OK_TTL. take_all_ok uses it, once."""
+    import time
+    try:
+        with open(os.path.join(d, "state.json")) as f:  # (under the hooks' own lock: never a half-written state)
+            fcntl.flock(f, fcntl.LOCK_SH)
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    now = time.time()
+    with approval_lock(d):
+        write_private(os.path.join(d, ALL_OK_FILE), {"by": by, "at": now, "until": now + ALL_OK_TTL,
+                                                     "url": st.get("current_url") or "", "fp": typed_print(st)})
+
+
+def take_all_ok(d, state, tool, target):
+    """Your All OK, submit as the go-ahead for this Submit-type action: (pass, None), or (None, why it doesn't cover it;
+    None when you didn't tap it). Used up either way: one click, on the page you saw when you tapped, nothing typed since,
+    every guess answered, nothing typed with no answer behind it (else the guard asks you as before)."""
+    import time
+    with approval_lock(d):
+        p = read_json(os.path.join(d, ALL_OK_FILE))
+        remove(d, ALL_OK_FILE)
+    if not p:
+        return None, None
+    if time.time() > p.get("until", 0):
+        why = f"it is over {ALL_OK_TTL // 60} minutes old"
+    elif tool.split("__")[-1] != "browser_click":
+        why = "it covers a Submit button's click, not a key or Enter"
+    elif target["url"] != p.get("url"):
+        why = "this is not the page it was on when you tapped it"
+    elif target["fp"] != p.get("fp"):
+        why = "something was typed into the page after you tapped it"
+    elif any(not g.get("resolved") for g in (state.get("guesses") or {}).values()):
+        why = "some of its guesses are still not answered"
+    elif unexplained(state):
+        why = "something is typed with no saved answer or guess behind it"
+    else:
+        return p, None
+    log(d, f"All OK, submit not used: {why}")
+    return None, why
 
 
 def open_approval(d, state, target, why):
@@ -1540,6 +1603,110 @@ def remote_decision(d, a):
     sys.exit(2)
 
 
+# ---------- after a Submit (2026-12-18, your request: "have agents end sessions automatically if it goes through") ----------
+
+PAGE_FILE = "page.txt"                 # in the run folder: the latest page the browser tool showed (its snapshot)
+PAGE_BEFORE = "page_before_submit.txt"  # the page as it was when a Submit-type action was about to run
+# The site's own words that say it went through ("Thank you for applying", "Your application has been submitted"), and
+# words that say it did not ("could not be submitted", "required"): `submitted` takes only the first.
+CONFIRMED_RE = re.compile(r"thank|congratulation|received|submitted|success|complete|confirm|applied|\bsent\b|on its way|"
+                          r"in touch|under review", re.I)
+NOT_CONFIRMED_RE = re.compile(r"\bnot\b|n't|\bunable|error|fail|problem|required|invalid|missing|try again|incomplete|"
+                              r"before (you )?submit|please (fix|correct|review|complete)|\bwill be (sent|submitted)", re.I)
+
+
+def _action_key(tool, inp):
+    import hashlib
+    return hashlib.sha256(json.dumps([tool, inp], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def submit_may_run(d, state, tool, inp):
+    """(PreToolUse) A Submit-type action may run now (allowed, or once you say yes in its terminal): which one, and a
+    copy of the page as it was before it, so `submitted` never takes words that were there before the Submit."""
+    state["submit_pending"] = {"key": _action_key(tool, inp), "tool": tool.split("__")[-1]}
+    try:
+        shutil.copyfile(os.path.join(d, PAGE_FILE), os.path.join(d, PAGE_BEFORE))
+    except OSError:
+        remove(d, PAGE_BEFORE)
+
+
+def submit_ran(d, state, tool, inp):
+    """(PostToolUse) That Submit-type action ran: you approved it (on the review page, by All OK, or in its terminal:
+    an action you say no to never runs). Recorded in actions.log (approved_submit) and the state (`submitted`)."""
+    pend = state.get("submit_pending")
+    if not pend or pend.get("key") != _action_key(tool, inp):
+        return
+    state.pop("submit_pending", None)
+    state["submit_page_seq"] = state.get("page_seq", 0)  # a page kept after this one is the page after the Submit
+    log(d, f"SUBMIT DONE: {pend.get('tool')} ran (you approved it)")
+
+
+def keep_page(d, state, text):
+    """(PostToolUse) A reply with the page's snapshot: kept as the latest page (PAGE_FILE) for `submitted`."""
+    if "### Snapshot" in text or "Page Snapshot" in text:
+        write_private(os.path.join(d, PAGE_FILE), text.encode())
+        state["page_seq"] = state.get("page_seq", 0) + 1
+
+
+def _plain(text):
+    return " ".join(str(text or "").split()).lower()
+
+
+def report_submitted(state, d, words):
+    """`submitted "<the site's words>"`: the agent saw the site confirm the application after a Submit you approved.
+    Checked here: such a Submit ran in this run, a snapshot was taken after it, these words are on that page and were not
+    on the page before the Submit, and they say it went through. Then it is your End: it went through (END_FILE, by the
+    assistant) and the session ends by itself (end_after_submit). Returns the reply for the agent."""
+    import time
+    words = " ".join((words or "").split())
+    if state.get("submit_page_seq") is None:
+        return {"error": "No Submit the user approved has run in this session: nothing to report. Tell the user what the "
+                         "page shows and wait."}
+    if state.get("ending"):
+        return {"status": "submitted", "message": "Already recorded: the session is ending. Do nothing more."}
+    if state.get("page_seq", 0) <= state["submit_page_seq"]:
+        return {"error": "Take a snapshot of the page after the Submit first, then run this again with its words."}
+    if not 8 <= len(words) <= 300:
+        return {"error": "Quote the page's confirmation, a short sentence exactly as it shows it (8 to 300 characters)."}
+    if not CONFIRMED_RE.search(words) or NOT_CONFIRMED_RE.search(words):
+        return {"error": "Those words don't say the application went through. If the page shows an error or no clear "
+                         "confirmation, don't run this: tell the user what it shows and wait."}
+    try:
+        page = _plain(open(os.path.join(d, PAGE_FILE)).read())
+    except OSError:
+        page = ""
+    try:
+        before = _plain(open(os.path.join(d, PAGE_BEFORE)).read())
+    except OSError:
+        before = ""
+    if _plain(words) not in page:
+        return {"error": "Those words are not on the page in your latest snapshot: quote one piece of its text exactly."}
+    if _plain(words) in before:
+        return {"error": "Those words were on the page before the Submit too: they are not its confirmation. Tell the user "
+                         "what the page shows and wait."}
+    write_private(os.path.join(d, END_FILE), {"answer": "y", "by": "the assistant", "said": words, "auto": True,
+                                              "at": time.time()})
+    state["ending"] = True
+    log(d, f"SUBMITTED: the site says {words[:200]!r}; the session ends by itself")
+    return {"status": "submitted", "message": "Recorded as submitted. NUauto ends this session now and updates the "
+                                              "sheet: do nothing more, not even a message."}
+
+
+def end_after_submit(d, state):
+    """(PostToolUse) After `submitted`: the agent stops at once (Claude Code's continue: false, this reason) and a helper
+    ends the session (end_later). None before that."""
+    if not state.get("ending"):
+        return None
+    end_later(d)
+    return "The application is submitted and recorded: NUauto ends this session now. Do nothing more."
+
+
+def auto_end(d):
+    """The END_FILE the agent wrote with `submitted` (the site confirmed it), or None (none, or your End menu's)."""
+    data = read_json(os.path.join(d, END_FILE))
+    return data if isinstance(data, dict) and data.get("auto") and data.get("answer") == "y" else None
+
+
 def hook_main(kind):
     try:
         hook(kind)
@@ -1605,8 +1772,8 @@ def attention_main(kind):
             data = {}
         if kind == "clear":
             return clear_attention(d)
-        if os.path.exists(os.path.join(d, LAPTOP_FILE)):
-            return  # left for the laptop: the session is ending, it waits for nobody (leave_for_laptop)
+        if os.path.exists(os.path.join(d, LAPTOP_FILE)) or auto_end(d):
+            return  # left for the laptop, or submitted: the session is ending, it waits for nobody (end_later)
         if kind == "notification":
             text = f"{data.get('notification_type', '')} {data.get('message', '')}".lower()
             if "permission" not in text:
@@ -2006,6 +2173,11 @@ def run(number, url_override, other=False):
             lock.close()
 
 
+def start_claude(cmd, env, cwd):
+    """The session's Claude Code, started (its own function: the tests put a fake here, so no test starts an agent)."""
+    return subprocess.Popen(cmd, env=env, cwd=cwd)
+
+
 def run_locked(number, other, row, url, where, tab, slot, slot_lock, hand=False, site=False):
     """The session itself, once run() holds this row, a slot and the job site (and, from the laptop, the homelab's
     claim): the agent in this terminal, then "Did you press Submit?". hand: a by-hand row, worked on NUworks itself;
@@ -2056,12 +2228,19 @@ def run_locked(number, other, row, url, where, tab, slot, slot_lock, hand=False,
     if view:  # the password only here, on your screen: never in a log or a Discord message
         log_.write(f"The browser, on your phone or laptop (Tailscale on): {view.url}")
         print(f"  Its password (this run only): {view.password}")
-    log_.write("Starting the agent. Captchas, email codes and Submit are yours. Type /exit in the session when done.")
+    log_.write("Starting the agent. Captchas, email codes and Submit are yours. After a Submit you approve and the site "
+               "confirms, it ends by itself; otherwise type /exit in the session when done.")
     import time
     started = ended = time.time()
     try:
-        subprocess.run(cmd, env={**os.environ, STATE_ENV: d, **({"DISPLAY": view.display} if view else {})},
-                       cwd=config.STATE_DIR)
+        claude_ = start_claude(cmd, {**os.environ, STATE_ENV: d, **({"DISPLAY": view.display} if view else {})},
+                               config.STATE_DIR)
+        write_private(os.path.join(d, CLAUDE_PID), str(claude_.pid).encode())  # (stop_claude: the laptop's end after a submit)
+        try:
+            claude_.wait()
+        except KeyboardInterrupt:  # (as subprocess.run did)
+            claude_.kill()
+            claude_.wait()
     except KeyboardInterrupt:
         pass
     finally:
@@ -2086,10 +2265,24 @@ def run_locked(number, other, row, url, where, tab, slot, slot_lock, hand=False,
     if free:  # you chose "End: requires free-response" on the review page: the row is marked, nothing went out
         log_.write(f"{where.capitalize()}: wants answers in your own words (tagged free-response in the sheet); not submitted.")
         dropped = True  # (from here on like a drop: no "Did it go through?", the row is left as it is)
-    said = end_answer(d, ended) if view and not laptop and not dropped else None  # End: it went through / not submitted
+    # End: it went through / not submitted (the homelab's End menu), or the agent's `submitted` (either machine)
+    said = end_answer(d, ended) if (view or auto_end(d)) and not laptop and not dropped else None
+    auto = auto_end(d) if said == "y" else None  # (the site confirmed it after your approved Submit: report_submitted)
+    if auto and not config.IS_SERVER and sys.stdin.isatty():  # (its Claude Code was stopped: the terminal as it was)
+        subprocess.run(["stty", "sane"], check=False)
     if said:  # the page says so (not the question) until the run closes; the lists leave it out (gui.assistants)
-        write_private(os.path.join(d, ATTENTION), {"kind": "answered", "answer": said, "since": time.time(), "said": ""})
-        log_.write(f"{ENDED_ON_PAGE}: {'it went through' if said == 'y' else 'not submitted'}.")
+        write_private(os.path.join(d, ATTENTION), {"kind": "answered", "answer": said, "since": time.time(), "said": "",
+                                                   **({"auto": True} if auto else {})})
+        if auto:
+            log_.write(f"{ENDED_BY_ITSELF}: the site confirmed it ({auto.get('said', '')[:200]!r}).")
+        else:
+            log_.write(f"{ENDED_ON_PAGE}: {'it went through' if said == 'y' else 'not submitted'}.")
+    if auto and view:
+        from nuauto import daily
+        after = (" (its company site; it stays Applied)" if site else ", and its NUworks side is submitted by itself"
+                 if not (other or hand) else "")
+        daily.discord_assistant(f"**NUauto: {row.company}**\nSubmitted ({where}): the site says \"{auto.get('said', '')[:200]}\". "
+                                f"The session ended by itself; marked Applied{after}.")
     if view and not laptop and not dropped and not said:  # the review page asks too: its Yes / No types your answer here (review.py)
         import time as t_
         write_private(os.path.join(d, ATTENTION), {"kind": "finish", "since": t_.time(), "time": t_.time(), "said": ""})
@@ -2193,6 +2386,7 @@ FREE_FILE = "free_response.json"  # in a homelab run folder: you chose "End: req
 # (2026-11-12, your request: one End menu, no second question after): the launcher takes that answer instead of asking.
 END_FILE = "end_answer.json"
 ENDED_ON_PAGE = "Ended on the review page"  # the launcher's line then (review.ENDED waits for it in its terminal)
+ENDED_BY_ITSELF = "Ended by itself"  # its line after the agent's `submitted` (review.ENDED too)
 
 
 END_FRESH = 120  # seconds: an End-menu answer counts only if given this close to the session's end (end_answer)
@@ -2242,19 +2436,25 @@ def end_later(d):
 
 
 def end_main():
-    """end-laptop (end_later's process; nobody reads its output): /exit in the run's terminal (review.end_session), up
-    to 3 tries until the launcher says "left for the laptop"; one such process per run at a time. What happened goes in
-    actions.log."""
+    """end-laptop (end_later's process; nobody reads its output), for a run left for the laptop (LAPTOP_FILE) or one the
+    agent reported submitted (auto_end): /exit in the run's terminal (review.end_session), up to 3 tries until the
+    launcher says it ended; one such process per run at a time. The laptop has no tmux: there Claude Code itself is
+    stopped (stop_claude). What happened goes in actions.log."""
     import time
     d = os.environ.get(STATE_ENV) or ""
-    if not os.path.exists(os.path.join(d, LAPTOP_FILE)):
+    laptop = os.path.exists(os.path.join(d, LAPTOP_FILE))
+    if not laptop and not auto_end(d):
         return
+    tag = "LEFT FOR THE LAPTOP" if laptop else "SUBMITTED"
     try:
         with open(os.path.join(d, "end_laptop.lock"), "a") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return  # another one is typing it
+            if not config.IS_SERVER:  # the laptop's session runs in a window of its own, not in tmux
+                time.sleep(END_DELAY)
+                return stop_claude(d, tag)
             from nuauto import review
             with open(os.path.join(d, "state.json")) as g:
                 s = {"state": json.load(g), "run": d}
@@ -2263,28 +2463,58 @@ def end_main():
                 try:
                     review.end_session(s)
                 except ValueError as e:  # not in tmux, or its terminal shows no assistant now (it has ended)
-                    return log(d, f"LEFT FOR THE LAPTOP: /exit not typed: {e}")
+                    return log(d, f"{tag}: /exit not typed: {e}")
                 screen_ = review.terminal(s)  # (read once)
                 if any(m in screen_ for m in review.ENDED):
-                    return log(d, "LEFT FOR THE LAPTOP: /exit typed, the session ended")
-            log(d, "LEFT FOR THE LAPTOP: the session did not end: end it from its screen")
+                    return log(d, f"{tag}: /exit typed, the session ended")
+            log(d, f"{tag}: the session did not end: end it from its screen")
             write_private(os.path.join(d, ATTENTION), {"kind": "waiting", "since": time.time(), "time": time.time(),
-                                                       "said": "Left for the laptop, but it did not end: End it here."})
+                                                       "said": "Left for the laptop, but it did not end: End it here."
+                                                       if laptop else "Submitted, but it did not end: End: it went through."})
     except Exception as e:  # (never loud: nobody reads this process)
-        log(d, f"LEFT FOR THE LAPTOP: /exit not typed ({type(e).__name__}): end it from its screen")
+        log(d, f"{tag}: /exit not typed ({type(e).__name__}): end it from its screen")
+
+
+CLAUDE_PID = "claude.pid"  # in the run folder: the launcher's Claude Code (the laptop's end after `submitted`: stop_claude)
+
+
+def stop_claude(d, tag):
+    """(the laptop) End this run's Claude Code as closing its window would (SIGTERM: it exits cleanly; tested
+    2026-12-18); the launcher then goes on as after /exit. Only the process the launcher started (CLAUDE_PID), and only
+    while it is still Claude Code."""
+    import signal
+    try:
+        with open(os.path.join(d, CLAUDE_PID)) as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return log(d, f"{tag}: Claude Code not stopped (the launcher's pid is missing): type /exit")
+    if os.path.isdir("/proc/self"):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv = f.read()
+        except OSError:
+            return log(d, f"{tag}: Claude Code had ended")
+        if b"claude" not in argv:
+            return log(d, f"{tag}: Claude Code had ended (its pid is another program's now)")
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return log(d, f"{tag}: Claude Code had ended")
+    log(d, f"{tag}: Claude Code stopped, the session ended")
 
 
 BROWSER_DIR = "browser"  # in the run folder: the browser tool's own output (downloads, snapshots) and the resume copy
 
 
 def approved_submit(d):
-    """True if you approved a Submit-type action in this run (actions.log: an approval, or a pass that was used)."""
+    """True if you approved a Submit-type action in this run (actions.log: an approval, a pass that was used, or a Submit
+    that ran: submit_ran)."""
     try:
         with open(os.path.join(d, "actions.log")) as f:
             text = f.read()
     except OSError:
         return False
-    return "APPROVED on the review page by" in text or "(approved on the review page by" in text
+    return "APPROVED on the review page by" in text or "(approved on the review page by" in text or "SUBMIT DONE:" in text
 
 
 FINISH_WAIT = 24 * 3600  # (homelab) how long "Did you press Submit?" waits for your answer before leaving the row as it was

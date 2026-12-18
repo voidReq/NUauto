@@ -1586,6 +1586,60 @@ try:
         lock.close()
     assert len(asked_line) == 1 and ws.calls == [] and side_calls == [], (asked_line, ws.calls)
 
+    # (2026-12-18) the agent's `submitted` (the site confirmed a Submit you approved): no question either, on the homelab
+    # and on the laptop; Applied, the NUworks side as after your Yes; the homelab's Discord says what the site said
+    AUTO_END = ("import json, os, time; open(os.path.join(os.environ[%r], %r), 'w').write(json.dumps({'answer': 'y', "
+                "'auto': True, 'by': 'the assistant', 'said': 'Thank you for applying!', 'at': time.time()}))"
+                % (assist.STATE_ENV, assist.END_FILE))
+    for server in (True, False):
+        time.sleep(1.1)
+        ws = CellSheet([[nu, "ExtCo", "Intern", "Needs Human", EXT, ""]])
+        asked_line.clear(), side_calls.clear(), pings.clear(), outcomes.clear()
+        assist.session = lambda d, *a, **k: [sys.executable, "-c", AUTO_END]
+        assist.ask_line = lambda prompt, timeout=None: asked_line.append(prompt) or "n"
+        assist.nuworks_side = lambda w, n, io=None: side_calls.append(("laptop", n))
+        remote.nuworks_turn = contextmanager(lambda: (yield))
+        slot, lock = assist.take_slot({"row": 2, "tab": "jobs"})
+        before = set(glob.glob(os.path.join(config.LOGS_DIR, "*assist_row2")))
+        config.IS_SERVER = server
+        out, sys.stdout = sys.stdout, io.StringIO()
+        try:
+            assist.run_locked(2, False, sheet.parse_rows(ws.get_all_values())[0], "https://careers.example.com/j/77", "row 2",
+                              "jobs", slot, lock)
+        finally:
+            sys.stdout = out
+            config.IS_SERVER = REAL_FLAGS[0]
+            lock.close()
+        (run_dir,) = set(glob.glob(os.path.join(config.LOGS_DIR, "*assist_row2"))) - before
+        log_text = open(os.path.join(run_dir, "actions.log")).read()
+        assert asked_line == [] and ws.values[1][3] == "Applied", (server, asked_line, ws.values[1])
+        assert f"{assist.ENDED_BY_ITSELF}: the site confirmed it ('Thank you for applying!')." in log_text, log_text
+        assert os.path.exists(os.path.join(run_dir, assist.CLAUDE_PID))           # (stop_claude's: the laptop's end)
+        att = json.load(open(os.path.join(run_dir, assist.ATTENTION)))
+        assert att["kind"] == "answered" and att["auto"] is True, att
+        if server:
+            assert side_calls == [(ws, 2, nu)] and len(pings) == 1, (side_calls, pings)
+            assert "Submitted (row 2)" in pings[0] and "Thank you for applying!" in pings[0] and "ended by itself" in pings[0]
+            assert "NUworks side is submitted by itself" in pings[0]
+            assert review.status({"approval": None, "attention": att})[1].startswith("Submitted: the site confirmed it")
+        else:
+            assert side_calls == [("laptop", 2)] and pings == [], (side_calls, pings)
+    # the laptop takes only the agent's answer: an End-menu file there (none should be) is not looked at
+    time.sleep(1.1)
+    ws = CellSheet([[nu, "ExtCo", "Intern", "Needs Human", EXT, ""]])
+    asked_line.clear()
+    assist.session = lambda d, *a, **k: [sys.executable, "-c", END_YES % ("y", 0)]
+    slot, lock = assist.take_slot({"row": 2, "tab": "jobs"})
+    out, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        assist.run_locked(2, False, sheet.parse_rows(ws.get_all_values())[0], "https://careers.example.com/j/77", "row 2",
+                          "jobs", slot, lock)
+    finally:
+        sys.stdout = out
+        lock.close()
+    assert len(asked_line) == 1 and ws.calls == [], (asked_line, ws.calls)
+    remote.nuworks_turn, assist.nuworks_side = saved["turn"], saved["side"]
+
     # the laptop: Yes at its terminal, then the homelab is applying on NUworks: with the homelab's assistant on, queued
     # for it (its timer sends it); without, a NOT submitted note (Apply's Still owed offers it)
     @contextmanager

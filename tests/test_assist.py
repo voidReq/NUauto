@@ -627,6 +627,22 @@ sheet.open_other = lambda interactive=True, create=False: ws
 sheet.open_worksheet = lambda interactive=True: (_ for _ in ()).throw(AssertionError("opened the NUworks tab"))
 assist.nuworks_side = lambda *a, **k: calls.append("nuworks_side")
 assist.subprocess.run = lambda cmd, **kw: calls.append(cmd)
+
+
+class FakeClaude:  # the launcher's Claude Code (never the real one: a test must not start an agent)
+    pid = 0
+
+    def __init__(self, cmd, **kw):
+        calls.append(cmd)
+
+    def wait(self):
+        return 0
+
+    def kill(self):
+        pass
+
+
+assist.start_claude = lambda cmd, env, cwd: FakeClaude(cmd)  # (for the rest of this file)
 sys.stdin.isatty = lambda: True
 for reply, status in (("n", "Approved"), ("y", "Applied")):
     __builtins__.input = lambda prompt, r=reply: r
@@ -1615,6 +1631,202 @@ try:
             h_.wait()
 finally:
     daily.discord, assist.WAIT, review.page_url, config.IS_SERVER = real_discord, real_wait, real_page, server_before
+    os.environ.pop(assist.STATE_ENV, None)
+
+# ---- All OK, submit: the go-ahead for its next Submit click; after the Submit, the end once the site confirms it
+# (2026-12-18, your request: "the agent triggers a review, and i all ok it, and it submits/ends session/updates spreadsheet")
+import signal  # noqa: E402
+sent.clear()
+ended_later, real_ok = [], (daily.discord, assist.WAIT, review.page_url, assist.end_later, assist.END_DELAY,
+                            review.end_session, review.terminal)
+daily.discord = lambda text: sent.append(text)
+review.page_url = lambda slot=None: "http://100.64.0.1:8766/s/1"
+assist.WAIT, assist.end_later = 1, (lambda d_: ended_later.append(d_))
+config.IS_SERVER = True
+BEFORE = SNAP.replace("```yaml\n", "```yaml\n- text: Thank you for your interest in Acme\n")
+DONE = (f"### Page state\n- Page URL: https://{H}/careers/job/X_1/apply/done\n- Page Snapshot:\n```yaml\n"
+        "- heading \"Thank you for applying!\" [level=1] [ref=d1]\n- text: Thank you for your interest in Acme\n"
+        "- paragraph: Your application has been received.\n```")
+
+
+def post_(run, tool, inp, text):
+    os.environ[assist.STATE_ENV] = run
+    try:
+        return run_hook("post", {"tool_name": tool, "tool_input": inp, "tool_response": [{"type": "text", "text": text}]})
+    finally:
+        os.environ.pop(assist.STATE_ENV, None)
+
+
+def say(run, *argv):
+    os.environ[assist.STATE_ENV] = run
+    try:
+        return bank(*argv)
+    finally:
+        os.environ.pop(assist.STATE_ENV, None)
+
+
+def st_of(run):
+    return json.load(open(os.path.join(run, "state.json")))
+
+
+def armed(**extra):
+    r_ = new_run(**extra)
+    assist.arm_all_ok(r_, "Phone")
+    return r_
+
+
+try:
+    run = new_run()
+    assert post_(run, B + "browser_snapshot", {}, BEFORE) == ""                   # the review page: kept as the latest page
+    assert st_of(run)["page_seq"] == 1 and "interest in Acme" in open(os.path.join(run, assist.PAGE_FILE)).read()
+    assist.arm_all_ok(run, "Phone")                                               # your tap (review.act)
+    p_ = assist.read_json(os.path.join(run, assist.ALL_OK_FILE))
+    assert p_["by"] == "Phone" and p_["url"] == fresh()["current_url"] and p_["fp"] == assist.typed_print({}), p_
+    assert p_["until"] > time.time() + 800 and oct(os.stat(os.path.join(run, assist.ALL_OK_FILE)).st_mode & 0o777) == "0o600"
+    out, err, code = guard(run, B + "browser_click", SUBMIT)                      # its Submit: through, not asked again
+    assert code == 0 and out == "" and err == "" and sent == [] and not has(run, assist.APPROVAL), (out, err, code)
+    assert not has(run, assist.ALL_OK_FILE) and "(approved on the review page by Phone: All OK, submit)" in log_of(run)
+    assert assist.approved_submit(run) and has(run, assist.PAGE_BEFORE) and st_of(run)["submit_pending"]["tool"] == "browser_click"
+    assert "No Submit" in say(run, "submitted", "Thank you for applying!")["error"]   # it has not run yet
+    # it ran (its PostToolUse); its reply shows the page after it
+    assert post_(run, B + "browser_click", SUBMIT, DONE) == ""
+    st_ = st_of(run)
+    assert "submit_pending" not in st_ and st_["submit_page_seq"] == 1 and st_["page_seq"] == 2, st_
+    assert "SUBMIT DONE: browser_click ran" in log_of(run)
+    # what it may report: the page's own new words that say it went through
+    for words, needle in (("Thank you for your interest in Acme", "before the Submit"),
+                          ("Your application could not be submitted", "don't say"),
+                          ("A confirmation email will be sent to you", "don't say"),
+                          ("Application received, thanks!", "not on the page"),
+                          ("Thanks", "8 to 300"), ("", "confirmation words")):
+        r_ = say(run, "submitted", words)
+        assert needle in r_.get("error", ""), (words, r_)
+    assert not has(run, assist.END_FILE) and ended_later == []
+    r_ = say(run, "submitted", "  Thank you for  APPLYING! ")
+    assert r_["status"] == "submitted" and "do nothing more" in r_["message"], r_
+    end_ = assist.read_json(os.path.join(run, assist.END_FILE))
+    assert end_["answer"] == "y" and end_["auto"] is True and end_["said"] == "Thank you for APPLYING!" and end_["by"] == "the assistant"
+    assert assist.auto_end(run)["said"] == end_["said"] and assist.end_answer(run, time.time()) == "y"
+    assert "SUBMITTED: the site says" in log_of(run) and oct(os.stat(os.path.join(run, assist.END_FILE)).st_mode & 0o777) == "0o600"
+    # the bank command's own PostToolUse: the agent stops at once, and the session is ended (end_later)
+    out_ = json.loads(post_(run, "Bash", {"command": " ".join(ANSWER_CMD) + " submitted x"}, '{"status": "submitted"}'))
+    assert out_["continue"] is False and "ends this session" in out_["stopReason"] and ended_later == [run], out_
+    assert say(run, "submitted", "Thank you for applying!")["status"] == "submitted"   # again: already recorded
+    os.environ[assist.STATE_ENV] = run                                            # no "waiting for you" while it ends
+    attention("stop", {"last_assistant_message": "Done."})
+    os.environ.pop(assist.STATE_ENV, None)
+    assert not has(run, assist.ATTENTION)
+    assert assist.auto_end(new_run()) is None
+    r2 = new_run()
+    assist.write_private(os.path.join(r2, assist.END_FILE), {"answer": "y", "by": "Phone", "at": time.time()})  # the End menu's
+    assert assist.auto_end(r2) is None
+
+    # a page read after the Submit is needed (a click whose reply has no page), and a Submit that never ran counts for nothing
+    r2 = new_run()
+    post_(r2, B + "browser_snapshot", {}, BEFORE)
+    assist.arm_all_ok(r2, "Phone")
+    assert guard(r2, B + "browser_click", SUBMIT)[2] == 0
+    post_(r2, B + "browser_click", SUBMIT, "Clicked.")
+    assert "Take a snapshot" in say(r2, "submitted", "Thank you for applying!")["error"]
+    post_(r2, B + "browser_snapshot", {}, DONE)
+    assert say(r2, "submitted", "Your application has been received.")["status"] == "submitted"
+    r3 = new_run()
+    post_(r3, B + "browser_snapshot", {}, DONE)
+    assert "No Submit" in say(r3, "submitted", "Thank you for applying!")["error"] and not has(r3, assist.END_FILE)
+
+    # All OK doesn't cover it: asked as before (with why), and used up
+    def typed_after(r_):
+        s_ = st_of(r_)
+        s_["typed"] = {"First Name*": "Jan"}
+        assist.write_private(os.path.join(r_, "state.json"), s_)
+
+    def moved(r_):
+        s_ = st_of(r_)
+        s_["current_url"] += "/other"
+        assist.write_private(os.path.join(r_, "state.json"), s_)
+
+    def old(r_):
+        assist.write_private(os.path.join(r_, assist.ALL_OK_FILE), {**assist.read_json(os.path.join(r_, assist.ALL_OK_FILE)),
+                                                                   "until": time.time() - 1})
+    OPEN_GUESS = {"city": {"label": "City*", "value": "Boston", "why": "resume"}}
+    for extra, change, tool, inp, needle in (
+            ({}, typed_after, B + "browser_click", SUBMIT, "something was typed into the page after you tapped it"),
+            ({}, moved, B + "browser_click", SUBMIT, "this is not the page it was on"),
+            ({"guesses": OPEN_GUESS}, None, B + "browser_click", SUBMIT, "guesses are still not answered"),
+            ({"typed": {"City*": "Boston"}}, None, B + "browser_click", SUBMIT, "typed with no saved answer"),
+            ({}, None, B + "browser_press_key", {"key": "Enter"}, "not a key or Enter"),
+            ({}, old, B + "browser_click", SUBMIT, "over 15 minutes old")):
+        r_ = armed(**extra)
+        if change:
+            change(r_)
+        sent.clear()
+        out, err, code = guard(r_, tool, inp)
+        a_ = assist.read_json(os.path.join(r_, assist.APPROVAL)) or {}
+        assert code == 2 and "hasn't approved" in err and len(sent) == 1, (needle, out, err, code)
+        assert "did not cover this: " in a_.get("why", "") and needle in a_["why"], (needle, a_)
+        assert not has(r_, assist.ALL_OK_FILE) and "All OK, submit not used" in log_of(r_), needle
+    # answered guesses, typed values with answers behind them: through
+    r_ = armed(guesses={"city": {**OPEN_GUESS["city"], "resolved": "confirmed", "final": "Boston"}}, typed={"City*": "Boston"})
+    assert guard(r_, B + "browser_click", SUBMIT)[2] == 0 and "All OK, submit)" in log_of(r_)
+    # another page, or typing, after the tap withdraws it
+    r_ = armed()
+    assert guard(r_, B + "browser_navigate", {"url": "https://jobs.lever.co/acme/1"})[2] == 0
+    assert not has(r_, assist.ALL_OK_FILE) and "withdrawn" in log_of(r_)
+    r_ = armed()
+    assert guard(r_, B + "browser_type", {"ref": "e12", "text": "Jan"})[2] == 0 and not has(r_, assist.ALL_OK_FILE)
+    # a link-login question (Bash) is not a Submit: All OK is never used on it
+    # the laptop: no All OK there; a Submit you say yes to in its terminal is seen run (its PostToolUse), never one you didn't
+    config.IS_SERVER = False
+    r_ = new_run()
+    out, err, code = guard(r_, B + "browser_click", SUBMIT)
+    assert code == 0 and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert not assist.approved_submit(r_)
+    post_(r_, B + "browser_click", {"ref": "e90"}, "x")                           # another action: not that Submit
+    assert not assist.approved_submit(r_)
+    post_(r_, B + "browser_click", SUBMIT, DONE)
+    assert assist.approved_submit(r_) and "SUBMIT DONE" in log_of(r_)
+    assert say(r_, "submitted", "Your application has been received.")["status"] == "submitted"
+    config.IS_SERVER = True
+
+    # the end after `submitted`: the homelab types /exit in its terminal (as for a site left for the laptop); the laptop has
+    # no tmux, so its Claude Code is stopped (stop_claude: the launcher's pid, only while that is still Claude Code)
+    assert "Ended by itself" in review.ENDED and assist.ENDED_BY_ITSELF == "Ended by itself"
+    assist.END_DELAY = 0
+    typed_ = []
+    review.end_session = lambda s_: typed_.append(s_["run"])
+    review.terminal = lambda s_: "Ended by itself: the site confirmed it"
+    os.environ[assist.STATE_ENV] = run
+    assist.end_main()
+    assert typed_ == [run] and "SUBMITTED: /exit typed, the session ended" in log_of(run), log_of(run)[-400:]
+    os.environ[assist.STATE_ENV] = r2 = new_run()
+    assist.write_private(os.path.join(r2, assist.END_FILE), {"answer": "y", "by": "Phone", "at": time.time()})
+    assist.end_main()                                                             # the End menu's answer: it types /exit itself
+    assert typed_ == [run]
+    config.IS_SERVER = False
+    os.environ[assist.STATE_ENV] = run
+    claude_ = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "claude"])
+    try:
+        assist.write_private(os.path.join(run, assist.CLAUDE_PID), str(claude_.pid).encode())
+        assist.end_main()
+        assert claude_.wait(timeout=10) == -signal.SIGTERM and "SUBMITTED: Claude Code stopped" in log_of(run) and typed_ == [run]
+    finally:
+        claude_.kill()
+    if os.path.isdir("/proc/self"):                                               # (Linux can tell what a pid runs now)
+        other_ = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            assist.write_private(os.path.join(run, assist.CLAUDE_PID), str(other_.pid).encode())
+            assist.end_main()
+            assert other_.poll() is None and "another program's now" in log_of(run)
+        finally:
+            other_.kill()
+            other_.wait()
+    os.remove(os.path.join(run, assist.CLAUDE_PID))
+    assist.end_main()
+    assert "the launcher's pid is missing" in log_of(run)
+finally:
+    (daily.discord, assist.WAIT, review.page_url, assist.end_later, assist.END_DELAY, review.end_session,
+     review.terminal) = real_ok
+    config.IS_SERVER = server_before
     os.environ.pop(assist.STATE_ENV, None)
 
 # a frame with a captcha anywhere in it: all its elements are the captcha's, named or not (2026-10-11)

@@ -207,7 +207,10 @@ AN ASSISTANT'S SCREEN (#/assistant/<slot> in the homelab's app; review.view / ac
                     shell (the assistant ended). All OK, submit (2026-12-17, my request: "every session i need to say
                     that"), beside Send while it waits for your answer: types "all ok, submit" (review.ALL_OK), the end
                     list's answer and the go-ahead to submit; never while it asks to Submit (typing would withdraw that
-                    question) or works; the guard still asks before the Submit. One End menu (2026-11-06, my request: "one dropdown"), each with its
+                    question) or works. Since 2026-12-18 (my request: "make those one thing") it is also the go-ahead
+                    for its next Submit click (assist.arm_all_ok, take_all_ok: one click, that page, nothing typed since,
+                    every guess answered; else the guard asks as before), and once the site confirms, the agent ends
+                    the session itself (`submitted`: docs/ASSIST.md, THE END): Applied, no End menu needed. One End menu (2026-11-06, my request: "one dropdown"), each with its
                     answer, so no question after (2026-11-12, my request): End: it went through (= Yes: Applied, and a
                     NUworks job's NUworks side then goes by itself; a Still owed row: its company site done), End: not
                     submitted (= No), End: requires free-response (above), End: do it on the laptop, End: drop it.
