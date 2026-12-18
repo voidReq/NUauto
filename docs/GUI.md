@@ -309,7 +309,7 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  its terminal (Interrupt), its latest message, Ready to submit (what, on which page, what you haven't
                  confirmed, the screen when it asked; Approve / Decline with a note), the end question (Yes / No / No: do
                  it on the laptop), a question Claude Code asks in its own terminal (answer it there; the reply box stays
-                 off), Reply, and one End menu (2026-11-06), each with its answer, no question after (2026-11-12):
+                 off), Reply (and All OK, submit while it waits for your answer: docs/REMOTE.md), and one End menu (2026-11-06), each with its answer, no question after (2026-11-12):
                  End: it went through (Applied; a NUworks job's NUworks side then goes by itself), End: not submitted,
                  End: requires free-response (the row tagged free-response, stays as it was), End: do it on the laptop,
                  End: drop it (the row Failed with a reason, then /exit); the end question (a session that ended by

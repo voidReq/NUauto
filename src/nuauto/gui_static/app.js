@@ -2328,9 +2328,11 @@ screens.assistant = async (view) => {
     if (chat) {
       parts.push(el("div", { class: "card stack reply", id: "as-reply-card", testid: "as-reply-card" },
         word === "working" ? el("p", { class: "row small muted" }, el("span", { class: "spinner" }), "Working on it… (this page updates by itself when it answers)") :
-          word === "waiting" ? el("p", { class: "small", text: "Waiting for your answer." }) : null,
+          word === "waiting" ? el("p", { class: "small", text: "Waiting for your answer. All OK, submit: every guess as it is, then Submit (it still asks you first)." }) : null,
         el("label", { class: "field" }, "Reply", el("span", { class: "muted small", text: "Typed into its terminal, as if you typed it there. Several lines go as one message." }), reply),
-        el("div", { class: "row" }, btn("Send", "btn primary", () => ({ do: "reply", text: reply.value }), "Sending…", "as-send")),
+        el("div", { class: "row" }, btn("Send", "btn primary", () => ({ do: "reply", text: reply.value }), "Sending…", "as-send"),
+          // the end list's answer, the same every time (review.ALL_OK; 2026-12-17, my request): only while it waits for you
+          word === "waiting" ? btn("All OK, submit", "btn", { do: "all_ok" }, "Sending…", "as-all-ok") : null),
         el("hr", { class: "sep" }),
         el("p", { class: "small muted", text: `Done? End: it went through marks the row ${d.site ? "done on the company site" : "Applied (dated today)"}${d.nuworks_side ? ", then submits the same job on NUworks by itself" : ""}. End: not submitted leaves it as it was. An application that wants answers in your own words: End: requires free-response (the row is tagged free-response and stays, for the assistant later). A site that refuses the homelab's browser (a sign-in page with no way in): End: do it on the laptop (the homelab never starts it again). A posting that has closed (or one you won't apply to): End: drop it. No question after any of them.` }),
         el("div", { class: "row" }, menuButton("End the session", "as-end", [

@@ -54,6 +54,8 @@ CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # a glasses code's (no I, L, O
 WIDGET_CONTEXT = b"nuauto glasses widget\0"  # (what a widget token is made for: never a Mark-done link's signature)
 RECIPIENTS_MAX = 3  # Even's recipient ids kept per glasses device (each reinstall, phone or account brings a new one)
 MAX_REPLY = 4000       # characters typed into a session at once
+ALL_OK = "all ok, submit"  # All OK, submit (the page's button, the glasses' action): the end list's "all ok" and the go-ahead
+#                            to submit, as I typed them every session (2026-12-17, my request); the guard still asks first
 TERMINAL_LINES = 60
 
 
@@ -669,6 +671,15 @@ def act(s, body, by):
             type_into(s, text[:MAX_REPLY])
             assist.log(s["run"], f"REVIEW PAGE reply by {by} ({len(text)} characters)")
             return {"message": "Sent."}
+        if do == "all_ok":  # only while it waits for your answer: typed while it asks to Submit, it would withdraw that
+            if word == "prompt":  # question (AN ASSISTANT'S SCREEN); while it works, it has asked nothing yet
+                return {"message": busy}
+            if word != "waiting":
+                return {"message": "Not sent: it isn't waiting for your answer" +
+                        (" (it asks to submit: approve or decline that)." if word == "approve" else ".")}
+            type_into(s, ALL_OK)
+            assist.log(s["run"], f"REVIEW PAGE all ok, submit (by {by})")
+            return {"message": "Sent: all ok, submit."}
         if do == "interrupt":
             _tmux("send-keys", "-t", target(s), "Escape")
             return {"message": "Interrupted."}
