@@ -683,13 +683,17 @@ def session(slot, key, talk_ok=False):
     if word == "prompt":
         lines.append("Answer it in its terminal: on your phone (NUauto's page) or laptop.")
     elif word == "waiting":
-        lines.append("It needs your answer: hold the ring and talk, let go when done (or reply on your phone)."
-                     if can_talk else "It needs a typed answer: reply on your phone (NUauto's page).")
+        lines.append(("It needs your answer: hold the ring and talk, let go when done (or reply on your phone)."
+                      if can_talk else "It needs a typed answer: reply on your phone (NUauto's page).") +
+                     " All fine? Tap, then All OK, submit.")
         if talk_ok and not can_talk:
             lines.append(voice.unavailable() or "")
     if v.get("message"):
         lines += ["", v["message"]]
     actions = []
+    if word == "waiting":  # the end list's answer, the same every time: the homelab's own words (review.ALL_OK)
+        actions.append({"label": "All OK, submit", "act": {"do": "session", "op": "all_ok", **base},
+                        "confirm": "Tell it all OK, submit? (It asks before Submit.)", "icon": "\u221a"})
     if can_talk:
         actions.append({"label": "Answer by voice" if word == "waiting" else "Tell it something by voice",
                         "voice": talk(slot, key)})
@@ -1031,7 +1035,7 @@ def act(body):
     raise gui.Refused("Unknown action.")
 
 
-SESSION_OPS = ("approve", "decline", "end_yes", "end_no", "drop", "free", "laptop", "finish", "reply")
+SESSION_OPS = ("approve", "decline", "end_yes", "end_no", "drop", "free", "laptop", "finish", "reply", "all_ok")
 
 
 def session_act(body):
@@ -1067,8 +1071,17 @@ def session_act(body):
         if s and word not in TALK_STATES:
             raise gui.Refused(NOT_NOW.get(word, "Not sent: the session moved on."))
         post["text"] = c["text"]
+    if op == "all_ok":  # (review.ALL_OK, typed by the homelab: only while it waits for your answer)
+        s = _session(slot, key) if str(slot).isdigit() else None
+        word = review.status(s)[0] if s else None
+        if s and word != "waiting":
+            raise gui.Refused(NOT_NOW.get(word, "Not sent: it isn't waiting for your answer now."))
     r = gui.assistant_post(post)
     message = str(r.get("message") or "")
+    if op == "all_ok":  # (stays on the session's screen: its next read shows it at work, then its Submit to approve)
+        if config.DEMO and message.startswith("Could not do that"):
+            message = "The demo has no assistant to type into: on your homelab, this types it in."
+        return {"toast": line(message, TOAST_MAX) or "Not sent.", "back": False}
     if op == "reply":
         if message == "Sent.":
             with _clips_lock:

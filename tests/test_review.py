@@ -578,6 +578,20 @@ try:
         reset("approve")
         assert J(tap({"do": "reply", "text": "x"}))["message"].startswith("Not sent: Claude Code is asking")
         assert J(tap({"do": "exit"}))["message"].startswith("Not sent: Claude Code is asking") and typed_laptop == []
+        # All OK, submit: the end list's answer (review.ALL_OK), typed in only while it waits for your answer (typed while
+        # it asks to Submit, it would withdraw that question; while it works it has asked nothing)
+        reset("waiting")
+        r = tap({"do": "all_ok"})
+        assert J(r)["message"] == "Sent: all ok, submit." and typed_laptop == [(1, review.ALL_OK, False)], (r[2], typed_laptop)
+        assert review.ALL_OK == "all ok, submit"
+        assert "REVIEW PAGE all ok, submit (by Phone)" in open(os.path.join(run, "actions.log")).read()
+        for kind, approval_on, said in (("approve", True, "(it asks to submit: approve or decline that)"),
+                                        ("approve", False, "Not sent: Claude Code is asking"),
+                                        ("working", False, "Not sent: it isn't waiting for your answer."),
+                                        ("finish", False, "Not sent: it isn't waiting for your answer.")):
+            reset(kind, approval_on)
+            r = tap({"do": "all_ok"})
+            assert said in J(r)["message"] and typed_laptop == [], (kind, approval_on, r[2], typed_laptop)
 
         # End: do it on the laptop (the session's working or waiting for you): marked, then /exit typed
         reset("waiting")
@@ -966,6 +980,7 @@ try:
             # Reply: typed into the terminal (recorded here)
             page.reload()
             page.wait_for_selector("[data-testid=as-reply]")
+            assert page.locator("[data-testid=as-all-ok]").count() == 0   # (a Submit waits for your answer: not now)
             page.fill("[data-testid=as-reply]", "hello from firefox")
             page.click("[data-testid=as-send]")
             page.wait_for_selector("[data-testid=toast]:has-text('Sent.')")
@@ -996,6 +1011,11 @@ try:
                 "End: drop it…"]
             page.keyboard.press("Escape")
             assert page.locator(".more .menu").count() == 0
+            # All OK, submit (it waits for your answer): the end list's answer, typed in as the homelab's own words
+            page.click("[data-testid=as-all-ok]")
+            page.wait_for_selector("[data-testid=toast]:has-text('Sent: all ok, submit.')")
+            assert typed_in_browser[-1] == (1, review.ALL_OK), typed_in_browser
+            assert "REVIEW PAGE all ok, submit (by Test Browser)" in open(os.path.join(run, "actions.log")).read()
             # a slot nobody runs in (or a session that just ended): back to Apply's Assistants tab, with a toast
             page.goto(f"{ORIGIN}/#/assistant/3")
             page.wait_for_selector("[data-testid=tab-assistants][aria-selected=true]")

@@ -273,6 +273,10 @@ THE GLASSES (glasses.py, glasses/ (the Even Hub app); gui.py's /api/glasses/* in
 - Voice answers (docs/GLASSES.md, VOICE) go only into an assistant session waiting for your answer or working, as the
   page's Reply (review.act "reply"): never into an Apply run's questions or the answer bank, never while a Submit or its
   terminal asks | glasses.TALK_STATES, session, session_act (op reply) | test_glasses
+- All OK, submit (the page's button, the glasses' action) types only the homelab's own words, "all ok, submit", and only
+  while the session waits for your answer: never while it asks to Submit (typing would withdraw that question), while
+  Claude Code's terminal asks, or while it works; the guard still asks before the Submit | review.ALL_OK, act (all_ok);
+  glasses.session, session_act | test_review, test_glasses
 - What is sent is only what you read first: the glasses send a clip id; the text is the homelab's own, kept in memory for
   that device and that session only, for CLIP_KEEP_S; a clip used on another session or device, or gone, sends nothing;
   only a tap on Send sends, never the hold or the let-go | glasses.keep_clip, _clip, reply, session_act | test_glasses,

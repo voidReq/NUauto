@@ -188,7 +188,10 @@ AN ASSISTANT'S SCREEN (#/assistant/<slot> in the homelab's app; review.view / ac
                     something was typed meanwhile doesn't count (the agent is told to ask again).
   Reply             typed into its terminal (tmux send-keys; a newline = Ctrl+J, so several lines go as one message), as
                     if you typed it there. Only into the pane the session started in, and never when that pane shows a
-                    shell (the assistant ended). One End menu (2026-11-06, my request: "one dropdown"), each with its
+                    shell (the assistant ended). All OK, submit (2026-12-17, my request: "every session i need to say
+                    that"), beside Send while it waits for your answer: types "all ok, submit" (review.ALL_OK), the end
+                    list's answer and the go-ahead to submit; never while it asks to Submit (typing would withdraw that
+                    question) or works; the guard still asks before the Submit. One End menu (2026-11-06, my request: "one dropdown"), each with its
                     answer, so no question after (2026-11-12, my request): End: it went through (= Yes: Applied, and a
                     NUworks job's NUworks side then goes by itself; a Still owed row: its company site done), End: not
                     submitted (= No), End: requires free-response (above), End: do it on the laptop, End: drop it.

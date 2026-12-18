@@ -86,8 +86,10 @@ SCREENS
 - Waiting on you: the sessions, what waits on you first (approve submit?, went through?, answer it, its terminal asks),
   and a run's question. A session: what it says, and its actions: Review and approve submit, Decline submit, the End
   menu (it went through, not submitted, drop it (why), requires free-response, do it on the laptop) or the finish
-  question. After your answer, until the agent picks it up, it says "Submit answered". Waiting for your answer (or
-  working): "Answer by voice" ("Tell it something by voice") first in its actions, and a hold talks (VOICE).
+  question. After your answer, until the agent picks it up, it says "Submit answered". Waiting for your answer: "All OK,
+  submit" first in its actions (2026-12-17, my request: "every session i need to say that"; a Yes / No, then the homelab
+  types "all ok, submit" in, as the page's All OK, submit: review.ALL_OK; the guard still asks before the Submit), then
+  "Answer by voice" ("Tell it something by voice" while it works), and a hold talks (VOICE).
 - Your answer (reply/<slot>/<key>/<clip>): YOU SAID and what Whisper heard; Send it, Say it again, Add more, Cancel:
   send nothing. A hold adds to it.
 - Approve submit: the guard's own question, whole (what it will click, the page, every guess you haven't confirmed and
