@@ -1,10 +1,10 @@
 {
   "config": {"token": "open-nuauto-once"},
   "response": {
-    "head": "NUauto | 4:05 PM",
-    "main": "2 wait on you",
-    "list": "Acme Robotics: approve submit?\nBeacon Systems: answer it",
-    "foot": "Week 4/11 | Total 30/99",
-    "side": "To review:\n 12 co-ops\n 5 internships\nAssistants: 2/3\nWeek 4/11\nTotal 30/99"
+    "head": "NUauto · 4:05 PM\n───────────────",
+    "main": "◆ 2 wait on you",
+    "list": "• Acme Robotics: approve submit?\n• Beacon Systems: answer it",
+    "foot": "Week 4/11 · Total 30/99",
+    "side": "To review:\n• 12 co-ops\n• 5 internships\n─────────\nAssistants: 2 of 3\n─────────\nWeek 4/11\nTotal 30/99"
   }
 }

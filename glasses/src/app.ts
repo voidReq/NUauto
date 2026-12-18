@@ -426,9 +426,9 @@ export class App {
 
   private deckEnd(f: Frame): string {
     if (f.loading) return 'Loading more...'
-    if (!f.cards.length) return `${f.screen?.empty || 'Nothing to review.'}\n\nTap for Refresh or Back.`
-    return `That's the end of the list (${f.cards.length} left undecided).\nSwipe up to go back to them; tap for ` +
-      'Refresh or Back.'
+    const tap = f.screen?.actions?.length ? 'the actions' : 'Refresh or Back'
+    if (!f.cards.length) return `${f.screen?.empty || 'Nothing to review.'}\n\nTap for ${tap}.`
+    return `That's the end of the list (${f.cards.length} left undecided).\nSwipe up to go back to them; tap for ${tap}.`
   }
 
   headText(): string {
@@ -732,7 +732,9 @@ export class App {
 
   private deckActions(f: Frame): Item[] {
     const c = f.cards[f.card]
-    const items: Item[] = c ? [...c.actions] : [{ label: 'Refresh', act: { do: 'refresh' } }, { label: 'Back', local: 'back' }]
+    const end: Item[] = f.screen?.actions?.length ? f.screen.actions // (the end of the cards: the homelab's: its Filter)
+      : [{ label: 'Refresh', act: { do: 'refresh' } }, { label: 'Back', local: 'back' }]
+    const items: Item[] = c ? [...c.actions] : [...end]
     if (this.undo && this.undo.until > Date.now()) {
       items.splice(c ? 3 : 1, 0, { label: this.undo.label, act: this.undo.act, icon: '◁' })
     }
@@ -795,6 +797,7 @@ export class App {
     if (r.done) this.dropCard(r.done)
     if (act.do === 'undo') this.undone(String(act.id || ''))
     if (r.back && this.stack.length > 1) this.stack.pop()
+    if (r.reload) this.stack[this.stack.length - 1] = newFrame(this.top.id) // (Review's filters: its cards from the start)
     if (r.go) this.stack.push(newFrame(r.go))
     if (r.toast) this.say(r.toast)
     this.render(true)

@@ -43,6 +43,7 @@ class Homelab {
   widgetAsks = 0 // the app's {do: 'widget'} (its Dashboard widget's token): apart from the actions and their counts
   widgetReply: Reply = { body: { token: 'wtok-0123456789abcdef0123' } }
   next: Reply[] = [] // the next replies, before anything else (not the widget's)
+  filterDecks: Record<string, Screen> = {} // do: 'filter': review/nuworks becomes the deck kept for its "only"
   attention: Screen['attention'] = null
   screens: Record<string, Screen> = {
     home: scr('home', { title: 'NUauto · 5/11 wk · 7/99', kind: 'menu', poll: 20, items: [
@@ -121,6 +122,11 @@ class Homelab {
         undo: { label: `Undo: Co ${b.id}`, act: { do: 'undo', id: b.id, row: 17 } } } }
     }
     if (b.do === 'undo') return { body: { toast: 'Undone.' } }
+    if (b.do === 'filter') {
+      const deck = this.filterDecks[JSON.stringify(b.only)]
+      if (deck) this.screens['review/nuworks'] = deck
+      return { body: { toast: `Showing: ${(b.only as string[]).join(', ') || 'all'}`, back: true, reload: true } }
+    }
     if (b.do === 'session' && b.op === 'approve') {
       return b.held ? { body: { toast: 'Approved.', back: true } } : { status: 409, body: { error: 'Approving takes a hold.' } }
     }
@@ -308,6 +314,62 @@ describe('review cards', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(lab.postCalls).toBe(1) // (sent once; never again by itself)
     expect(lab.gets.filter((id) => id === 'review/nuworks').length).toBe(2) // (read again instead)
+  })
+})
+
+describe('review filters', () => {
+  const pick = { label: 'Filter: all', go: 'filter/nuworks', icon: '▽' }
+  const deckOf = (ids: string[], title: string) => scr('review/nuworks', {
+    title, kind: 'deck', total: ids.length, more: false,
+    empty: 'No co-ops to review match Data / ML (3 without filters).',
+    actions: [pick, { label: 'Refresh', act: { do: 'refresh' } }, { label: 'Back', local: 'back' }],
+    cards: ids.map((id) => ({ id, title: `Co ${id}`, text: `Company ${id}\nA job`, actions: [
+      { label: 'Approve', act: { do: 'decide', id, source: 'nuworks', decision: 'approve' } },
+      { label: 'Skip for now', local: 'next' }, pick, { label: 'Back to the list', local: 'close' }] })),
+  })
+  const only = (keys: string[]) => ({ do: 'filter', source: 'nuworks', only: keys })
+
+  beforeEach(async () => {
+    await boot()
+    lab.screens['review/nuworks'] = deckOf(['c1', 'c2', 'c3'], 'Review co-ops: 3')
+    lab.screens['filter/nuworks'] = scr('filter/nuworks', { title: 'Filter co-ops: all 3', kind: 'menu', items: [
+      { label: 'Software (1)', icon: '□', act: only(['cat:software']) },
+      { label: 'Data / ML (1)', icon: '□', act: only(['cat:data_ml']) }] })
+    lab.filterDecks = { '["cat:software"]': deckOf(['c3'], 'Co-ops · Software: 1'),
+      '["cat:data_ml"]': deckOf([], 'Co-ops · Data / ML: 0') }
+    await choose('Review co-ops (3)')
+  })
+
+  it('a filter: sent once, then the cards are read again from the first, in the place of the old ones', async () => {
+    await press('down')
+    expect(state().head).toBe('Review co-ops 2/3')
+    await press('tap')
+    expect(state().items).toEqual(['Approve', 'Skip for now', 'Filter: all', 'Back to the list'])
+    expect(state().lines[2]).toBe('▽ Filter: all')
+    await choose('Filter: all')
+    expect(state().head).toBe('Filter co-ops: all 3')
+    expect(state().lines).toEqual(['□ Software (1)', '□ Data / ML (1)'])
+    const reads = lab.gets.filter((id) => id === 'review/nuworks').length
+    await choose('Software (1)')
+    expect(lab.posts).toEqual([only(['cat:software'])])
+    expect(lab.gets.filter((id) => id === 'review/nuworks').length).toBe(reads + 1)
+    expect(state().head).toBe('Showing: cat:software')
+    expect(state().text).toContain('Company c3')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state().head).toBe('Co-ops · Software 1/1')
+    await press('double') // (the filtered cards took the old ones' place: back goes home)
+    expect(state().items).toContain('Review co-ops (3)')
+  })
+
+  it('nothing left after a filter: says so, and its actions offer the filter again', async () => {
+    await press('tap')
+    await choose('Filter: all')
+    await choose('Data / ML (1)')
+    expect(state().text).toBe('No co-ops to review match Data / ML (3 without filters).\n\nTap for the actions.')
+    await press('tap')
+    expect(state().items).toEqual(['Filter: all', 'Refresh', 'Back'])
+    await choose('Filter: all')
+    expect(state().head).toBe('Filter co-ops: all 3')
   })
 })
 

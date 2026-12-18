@@ -92,11 +92,13 @@ Homelab
                   assistant sessions' screens (session, act, end_session, answer_approval, queue_view, start_now).
   screen.py       a virtual screen per assistant slot (Xvfb, x11vnc, websockify + noVNC), a view of it, screenshot().
   link.py         the laptop app's link to the homelab's page, as a paired device: pair(), call(), forget().
-  glasses.py      the glasses app's side on the homelab's page: screen() builds every screen (home, review, job, waiting,
-                  session, submit, drop, reply, start, run), act() / session_act() / start_act() through the page's own
-                  functions, pair(), voice_clip() (keeps what Whisper heard, by id), widget() and notify() (the Even
-                  app's Dashboard widget and notification poll), host_ok() (Tailscale HTTPS); the CLI (`nuauto glasses
-                  pair | build | dev | sim | voice`; build writes the widget for the homelab's HTTPS address).
+  glasses.py      the glasses app's side on the homelab's page: screen() builds every screen (home, review, filter, job,
+                  waiting, session, submit, drop, reply, start, run), act() / session_act() / start_act() / filter_act()
+                  through the page's own functions (Review's filters: each glasses device's own, in memory; the facets
+                  of insights.facets), pair(), voice_clip() (keeps what Whisper heard, by id), widget() and notify()
+                  (the Even app's Dashboard widget and notification poll; px() / fit(): the font's widths, as
+                  glasses/src/layout.ts), host_ok() (Tailscale HTTPS); the CLI (`nuauto glasses pair | build | dev |
+                  sim | voice`; build writes the widget for the homelab's HTTPS address).
   voice.py        voice answers from the glasses: Worker (a `nuauto glasses voice worker` process running faster-whisper,
                   warmed, idle-stopped, restarted when stuck), transcribe(), rate_of(), setup() / fetch() (install, model).
 Window and setup
@@ -122,7 +124,7 @@ WHO CALLS WHAT (module-level imports; "lazy" = inside functions; imports are abs
   accounts    -> config; lazy: answers, sync.        mail -> accounts, config.
   remote      -> config; lazy: assist, apply, sheet, jobs, review, daily, sync.
   review      -> config; lazy: assist, accounts, remote, screen, sheet, daily, gui, sync.
-  link        -> config; lazy: review, assist, gui.        glasses -> config, voice; lazy: gui, review, sync.
+  link        -> config; lazy: review, assist, gui.        glasses -> config, voice; lazy: gui, review, sync, insights, jobs.
   voice       -> config; lazy: faster_whisper, numpy, scipy (the worker and setup only).
   jobs        -> config, fields, sheet; lazy: browser.        manage -> config, jobs, sheet; lazy: assist (check_link).
   intern      -> config, jobs; lazy: postings, manage, sheet, daily, insights, sync.
@@ -276,17 +278,20 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
                  and rules from 3), Review approve / undo, sessions (the hold, stale ids, End, drop), an Apply run's
                  question, Stop / Force stop, the try limit; voice: who is offered it, the clip route's checks, the
                  answer screen, Send only on its own session; Start an assistant (the queue, refusals, what it lists:
-                 no laptop rows, no co-ops while they are off; its taps in process); the widget (its token, its text,
-                 the layout's boxes) and notifications (the recipient id, one at a time); Tailscale HTTPS (the
-                 127.0.0.1 listener, the Host)
+                 no laptop rows, no co-ops while they are off; its taps in process); Review's filters (the screen, a
+                 tap, the cards and Home's count after it; in process: the counts, a kind in place of another, each
+                 glasses its own, refusals); the font's widths are layout.ts's; the widget (its token, its text in the
+                 font, each line within its box, the layout's boxes inside Even's margins; no co-op limits while co-op
+                 updates are off) and notifications (the recipient id, one at a time); Tailscale HTTPS (the 127.0.0.1
+                 listener, the Host)
   test_voice     voice.py: the pinned package, clip checks, rate_of, the worker process (kept, restarted when it errs,
                  crashes or hangs, idle stop, no words in its log; faster-whisper itself is not needed)
   test_glasses_js    the glasses app's typecheck and vitest (glasses/tests: gestures, layout and pages (bytes, widths, the
-                 boxes), the app's state machine (icons, the bottom line), the widget's token); the widget in a build (and Even's packer, where installed); skipped without
+                 boxes), the app's state machine (icons, the bottom line, a filter's reload), the widget's token); the widget in a build (and Even's packer, where installed); skipped without
                  glasses/node_modules (CI installs them)
   test_glasses_ui    the built glasses app in headless Firefox (fake glasses) against the demo homelab: pair, approve and
-                 undo a card, a Submit read and held, the icons and bottom line, the phone's buttons, a voice answer held
-                 and sent (the demo's)
+                 undo a card, a filter set and cleared, a Submit read and held, the icons and bottom line, the phone's
+                 buttons, a voice answer held and sent (the demo's)
   test_homelab_app   the page as the homelab serves it (demo --remote)       test_homelab_settings   its Settings keys
   test_gui       the GUI server's security and flows (demo); tests/screens.py (not a test) opens every screen for test_gui,
                  test_homelab_app and test_link

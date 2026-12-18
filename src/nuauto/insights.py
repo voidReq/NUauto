@@ -98,15 +98,20 @@ def tag_of(d):
                          "qualifications": d.get("qualifications") or "", "skills": d.get("skills") or []})
 
 
-def facets(d, cat):
+LOOK = object()  # facets' tag: not known yet (look for it in the posting)
+
+
+def facets(d, cat, tag=LOOK):
     """The tags a job carries that narrow Insights: "ma" (any of its places in Massachusetts), "remote", "cat:<kind of
-    work>", "tag:<your tag>"."""
+    work>", "tag:<your tag>". tag: the job's interest tag when already worked out (a pool entry's "tag"; None: none),
+    else looked for in the posting (tag_of: the slow part)."""
     keys = {"ma"} if "MA" in states_of(d) else set()
     if re.search(r"\bremote\b", str(d.get("location") or ""), re.I):
         keys.add("remote")
     if cat:
         keys.add("cat:" + (cat if cat in jobs.CATEGORIES else "other"))
-    tag = tag_of(d) if d else None
+    if tag is LOOK:
+        tag = tag_of(d) if d else None
     if tag:
         keys.add("tag:" + tag)
     return keys

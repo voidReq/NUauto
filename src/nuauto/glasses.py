@@ -61,9 +61,11 @@ from urllib.parse import urlencode, urlparse
 from nuauto import config
 from nuauto import voice
 
-PROTOCOL = 3         # 2: voice answers (talk, voice items, reply screens); 3: text in the glasses' font, items' icons
+PROTOCOL = 4         # 2: voice answers (talk, voice items, reply screens); 3: text in the glasses' font, items' icons;
+#                      4: Review's filters (an action's "reload", a deck's own actions)
 UNICODE_PROTOCOL = 3  # the app's protocol from which it is sent more than ASCII (it counts bytes, and draws boxes)
 VOICE_PROTOCOL = 2   # the app's own protocol (v= on its reads) from which it can talk
+FILTER_PROTOCOL = 4  # ... from which Review offers filters (it reads the cards again after one)
 LIST_MAX = 20        # items in a glasses list (the firmware's limit)
 ITEM_MAX = 58        # bytes per list item (the firmware takes 63: the app puts an icon and a space before it)
 TEXT_MAX = 990       # bytes of a review card's text: about three screens (the whole posting is its Details)
@@ -88,9 +90,12 @@ TALK_STATES = ("waiting", "working")  # a session you can say something to (not 
 START_POLL = 20      # the Start screens: the queue is read again after 20 s (gui.QUEUE_FOR)
 HOME_QUEUE_S = 180   # the home screen's "n ready": the queue (two sheet reads) read again behind it at most every 3 min
 WIDGET_QUEUE_S = 300  # the widget's "Start: n ready" only from a queue read in the last 5 minutes (it reads none)
-WIDGET_MAX = 500     # characters (plain ASCII: bytes) in one widget box: Even takes 512 on a refresh
-WIDGET_LINE = 30     # a line in the card's 352 px (the glasses' font at 20 px; longer ones wrap, and push lines out)
-SIDE_LINE = 19       # in the expanded view's right column (214 px)
+WIDGET_MAX = 500     # bytes in one widget box: Even takes 512 on a refresh
+WIDGET_PX = 312      # a line in the widget's left column (its boxes are 320 px wide, inside the card's 16 px margins:
+#                      glasses/widget/layout.json); longer ones would wrap and push the lines under them out of the box
+SIDE_PX = 184        # in the expanded view's right column (192 px)
+WIDGET_RULE = "\u2500" * 15  # a line across the widget under its top line (300 px)
+SIDE_RULE = "\u2500" * 9     # (180 px)
 WIDGET_SHEET_S = 300  # the widget asks every minute: the sheet is read again for it at most every 5 minutes
 NOTIFY_KEEP = 512    # acknowledged notification ids kept per recipient (Even's phone also drops its last 256 repeats)
 RECIPIENT = re.compile(r"[A-Za-z0-9._:-]{8,200}")  # Even's recipient id, as it may look (an opaque routing key)
@@ -155,6 +160,44 @@ def glyphs(s):
             out.append("?")
     text = "\n".join(" ".join(line.split()) for line in "".join(out).split("\n"))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+# Each character's width in px in the glasses' font (measured in Even's simulator: docs/GLASSES.md, THE FONT), the
+# table of glasses/src/layout.ts WIDTHS (test_glasses checks they are the same); an accented letter: its base
+# letter's; anything else 20 px (never narrower than drawn).
+WIDTHS = {c: w for w, chars in (
+    (17, "@"), (16, "MWm"), (15, "w&"), (14, "%#"), (13, "AVXY"), (12, "BDGHKNOPQRUZ03456789$?"),
+    (11, "CSabdghnpquvxy2"), (10, 'EFTceos-+=<>^~*"'), (9, "Lkz_"), (8, "J"), (7, "fr1/\\"), (6, "t(){}"),
+    (5, "ijI.,; []"), (4, "l:'|!`"),
+    (20, "─━│┃┌┐└┘├┤┬┴┼┏┓┗┛╭╮╯╰═▶◀▲▼▷◁△▽●○◎◆◇■□▣★☆♥♪ⓘ⇒"), (18, "Æ©"), (17, "→←Œ"), (16, "¾"),
+    (15, "—–æœ¶¼½€"), (14, "↑↓™"), (13, "£®Ø"), (12, "«»¢¥¿ðÐÞĐ"), (11, "§ßþøđ"), (10, "…×±÷"), (9, "•√Ł"),
+    (8, "›‹²³º“”"), (7, "°"), (6, "ł¹"), (5, "·‘’¡ı")) for c in chars}
+WIDE = 20
+
+
+def px(s):
+    """s's width in px in the glasses' font (one line)."""
+    out = 0
+    for c in s:
+        w = WIDTHS.get(c)
+        if w is None:
+            base = unicodedata.normalize("NFD", c)[0]
+            w = WIDTHS.get(base, WIDE) if base != c else WIDE
+        out += w
+    return out
+
+
+def fit(s, width):
+    """One line in at most width px (the glasses' font), cut where it runs out and marked with the font's "…"."""
+    if px(s) <= width:
+        return s
+    room, used, out = width - px("\u2026"), 0, ""
+    for c in s:
+        used += px(c)
+        if used > room:
+            break
+        out += c
+    return out.rstrip() + "\u2026"
 
 
 def size(s):
@@ -222,7 +265,9 @@ def _screen(gui, sid, q, client):
     elif sid == "today":
         out = today()
     elif name == "review" and rest in ("nuworks", "intern"):
-        out = deck(rest, str(q.get("after") or ""))
+        out = deck(rest, str(q.get("after") or ""), filtering=client >= FILTER_PROTOCOL)
+    elif name == "filter" and rest in ("nuworks", "intern"):
+        out = filter_screen(rest)
     elif name == "job" and re.fullmatch(r"[A-Za-z0-9]{1,64}", rest):
         out = job(rest)
     elif sid == "waiting":
@@ -254,8 +299,28 @@ def _screen(gui, sid, q, client):
 
 
 def week_title(st):
-    w = st.get("week") or {}
-    return f"NUauto{sep()}{w.get('applied', 0)}/{w.get('max', 0)} wk{sep()}{w.get('total', 0)}/{w.get('max_total', 0)}"
+    """The top line of Home and Today: this week's applications and the total, of their limits. With co-op updates off
+    there are none to count (2026-12-17, my request): the internships' instead (sent in the last 7 days, sent in all;
+    no limit there), as the page's Today card shows them, or nothing."""
+    if st.get("coop_updates", True):
+        w = st.get("week") or {}
+        return f"NUauto{sep()}{w.get('applied', 0)}/{w.get('max', 0)} wk{sep()}{w.get('total', 0)}/{w.get('max_total', 0)}"
+    ii = st.get("internships") or {}
+    if not (ii.get("on") and ii.get("rows")):  # (the Other jobs tab not read yet: no numbers rather than zeros)
+        return "NUauto"
+    return f"NUauto{sep()}{ii.get('week', 0)} this wk{sep()}{ii.get('sent', 0)} sent"
+
+
+def review_line(source, count):
+    """Home's line for a review list: how many it has, and how many these glasses' filters show of them."""
+    word = "co-ops" if source == "nuworks" else "internships"
+    if filters(source):
+        try:
+            shown, total, _ = filtered(source)
+            return f"Review {word} ({len(shown)} of {total})"
+        except Exception:  # (Review's list can't be had now: its plain count, as the page's)
+            pass
+    return f"Review {word} ({count})"
 
 
 def home():
@@ -273,11 +338,12 @@ def home():
         items.append({"label": f"Waiting on you ({n})", "go": "waiting", "icon": "\u25c6"})
     elif running:
         items.append({"label": f"Assistants: {running} working", "go": "waiting"})
-    coops = {"label": f"Review co-ops ({st['counts']['review']})", "go": "review/nuworks"}
     ii = st.get("internships") or {}
-    interns = {"label": f"Review internships ({ii.get('review', 0)})", "go": "review/intern"} if ii.get("on") else None
+    coops = {"label": review_line("nuworks", st["counts"]["review"]), "go": "review/nuworks"} \
+        if st.get("coop_updates", True) else None
+    interns = {"label": review_line("intern", ii.get("review", 0)), "go": "review/intern"} if ii.get("on") else None
     pair = [interns, coops] if st.get("focus") == "intern" else [coops, interns]
-    items += [x for x in pair if x and (x is interns or st.get("coop_updates", True))]
+    items += [x for x in pair if x]
     if gui.REMOTE and config.REMOTE_ASSIST:
         ready = ready_count(queue_soon())
         items.append({"label": "Start an assistant" + (f" ({ready} ready)" if ready is not None else ""), "go": "start"})
@@ -340,18 +406,148 @@ TODO_WORDS = {"site": "its company site still owed", "company": "for the assista
               "urgent": "to review, closing soon", "intern_approved": "internship approved, to apply"}
 
 
-def deck(source, after=""):
-    """Review cards: one per job, in Review's own order, DECK_BATCH at a time (after: the last card the glasses have)."""
-    gui = _gui()
-    r = gui.review("approve", source=source, quick=True)
-    found = r["jobs"]
+def deck(source, after="", filtering=False):
+    """Review cards: one per job, in Review's own order, DECK_BATCH at a time (after: the last card the glasses have).
+    filtering (an app that reads the cards again after a filter): only the jobs these glasses' filters keep, and a
+    Filter action on every card and at the end."""
+    if filtering:
+        found, total, on = filtered(source)
+    else:
+        r = _gui().review("approve", source=source, quick=True)
+        found, total, on = r["jobs"], r["total"], []
     start = next((i + 1 for i, j in enumerate(found) if j["id"] == after), 0) if after else 0
     batch = found[start:start + DECK_BATCH]
     word = "co-ops" if source == "nuworks" else "internships"
-    return {"title": f"Review {word}: {r['total']}", "kind": "deck", "source": source, "total": r["total"],
-            "more": start + len(batch) < len(found), "after": after or None,
-            "cards": [card(j, source) for j in batch],
-            "empty": f"Nothing to review in {word}. New ones come with the next update."}
+    what = filter_words(on)
+    pick = {"label": line(f"Filter: {what or 'all'}"), "go": f"filter/{source}", "icon": "\u25bd"} if filtering else None
+    out = {"title": f"{word.capitalize()}{sep()}{what}: {len(found)}" if on else f"Review {word}: {total}",
+           "kind": "deck", "source": source, "total": len(found), "more": start + len(batch) < len(found),
+           "after": after or None, "cards": [card(j, source, pick) for j in batch],
+           "empty": f"No {word} to review match {what} ({total} without filters)." if on else
+           f"Nothing to review in {word}. New ones come with the next update."}
+    if pick:  # (what the end of the cards offers: the app's own Refresh and Back before)
+        out["actions"] = [pick, {"label": "Refresh", "act": {"do": "refresh"}}, {"label": "Back", "local": "back"}]
+    return out
+
+
+# ---------------------------------------------------------------- Review's filters (each pair of glasses its own)
+
+_filters = {}  # (glasses device id, source) -> [facet keys]: what their Review shows (in memory: a restart forgets them)
+_filters_lock = threading.Lock()
+_facets = {}  # source -> ((when Review's list was made, its size), {job id: the filter keys it carries})
+
+
+def facet_keys(source):
+    """Every filter Review offers on the glasses: the page's Insights chips (insights.facet_order: Massachusetts,
+    Remote, the kinds of work, your tags) and, for co-ops, NUworks' Featured (the search's "featured")."""
+    from nuauto import insights
+    return insights.facet_order() + (["featured"] if source == "nuworks" else [])
+
+
+def filter_label(key):
+    from nuauto import insights
+    return "Featured" if key == "featured" else insights.facet_label(key)
+
+
+def filter_words(keys):
+    return ", ".join(filter_label(k) for k in keys)
+
+
+def filters(source):
+    """These glasses' filters on a review list (filter_act), as facet keys still offered."""
+    with _filters_lock:
+        on = list(_filters.get((_device_id(), source)) or [])
+    every = facet_keys(source) if on else []
+    return [k for k in on if k in every]
+
+
+def job_facets(source):
+    """{job id: the filter keys it carries} for Review's list as last made (gui.review_lists), worked out once a list:
+    insights.facets (its places, kind of work, your tag: the pool's own, not looked for again), and featured."""
+    from nuauto import insights
+    from nuauto import jobs
+    (todo, _, details, started), _ = _gui().review_lists("approve", source, quick=True)
+    mark = (started, len(todo))
+    kept = _facets.get(source)
+    if kept and kept[0] == mark:
+        return kept[1]
+    listed = jobs.load("list.json", {}) if source == "nuworks" else {}  # (as the search's "featured": gui.review)
+    out = {}
+    for r in todo:
+        keys = insights.facets(details.get(r["id"]) or {}, r.get("category"), **({"tag": r["tag"]} if "tag" in r else {}))
+        if (listed.get(r["id"]) or {}).get("featured"):
+            keys.add("featured")
+        out[r["id"]] = frozenset(keys)
+    _facets[source] = (mark, out)
+    return out
+
+
+def filtered(source):
+    """(the review jobs these glasses' filters keep, in Review's order; how many there are without them; the filters)."""
+    r = _gui().review("approve", source=source, quick=True)
+    on = filters(source)
+    if not on:
+        return r["jobs"], r["total"], []
+    fx, want = job_facets(source), set(on)
+    return [j for j in r["jobs"] if want <= fx.get(j["id"], frozenset())], r["total"], on
+
+
+def filter_screen(source):
+    """Review's filters (facet_keys), each with how many jobs it would show next to the ones on (one that would show
+    none is left out, as on the page's Insights); on ones first. A tap puts one on (a kind of work in place of another)
+    or takes it off, and goes back to the cards (filter_act)."""
+    gui = _gui()
+    r = gui.review("approve", source=source, quick=True)
+    every, fx, on = facet_keys(source), job_facets(source), filters(source)
+    word = "co-ops" if source == "nuworks" else "internships"
+
+    def count(keys):
+        want = set(keys)
+        return sum(1 for j in r["jobs"] if want <= fx.get(j["id"], frozenset()))
+
+    def tapped(k):  # the filters after a tap on k
+        if k in on:
+            return [x for x in on if x != k]
+        return [x for x in every if x == k or (x in on and not (k.startswith("cat:") and x.startswith("cat:")))]
+    now = count(on)
+    rows = [(k, tapped(k), now if k in on else count(tapped(k))) for k in every]
+    rows = [x for x in rows if x[0] in on or x[2]]
+    group = lambda k: 0 if k in on else 1 if k.startswith("cat:") else 2  # noqa: E731
+    rows.sort(key=lambda x: (group(x[0]), -x[2] if group(x[0]) == 1 else 0, every.index(x[0])))  # (kinds: most first)
+    items = [{"label": f"Show all {len(r['jobs'])}: no filters", "act": {"do": "filter", "source": source, "only": []}}] \
+        if on else []
+    items += [{"label": f"{filter_label(k)} ({n})", "icon": "\u25a3" if k in on else "\u25a1",
+               "act": {"do": "filter", "source": source, "only": keys}} for k, keys, n in rows]
+    if not items:
+        return {"title": f"Filter {word}", "kind": "text", "text": f"No {word} to review: nothing to filter.",
+                "actions": [BACK]}
+    return {"title": f"Filter {word}: {now} of {len(r['jobs'])}" if on else f"Filter {word}: all {len(r['jobs'])}",
+            "kind": "menu", "items": unique([{**x, "label": line(x["label"])} for x in items])}
+
+
+def filter_act(body):
+    """A filter tapped on the glasses (filter_screen): their Review shows only the jobs carrying every one of "only" (at
+    most one kind of work; [] = every job). Back to the cards, read again from their start ("reload")."""
+    gui = _gui()
+    source, only = body.get("source"), body.get("only")
+    if source not in ("nuworks", "intern") or not isinstance(only, list) or not all(isinstance(k, str) for k in only):
+        raise gui.Refused("Unknown filter.")
+    every = facet_keys(source)
+    if any(k not in every for k in only) or sum(1 for k in set(only) if k.startswith("cat:")) > 1:
+        raise gui.Refused("That filter is no longer offered: open Filter again.")
+    keys = [k for k in every if k in set(only)]
+    with _filters_lock:
+        if keys:
+            _filters[(_device_id(), source)] = keys
+        else:
+            _filters.pop((_device_id(), source), None)
+    word = "co-ops" if source == "nuworks" else "internships"
+    try:
+        shown, total, _ = filtered(source)
+        toast = f"{len(shown)} of {total} {word}: {filter_words(keys)}" if keys else f"All {total} {word}: no filters"
+    except Exception:  # (the list can't be had now: the cards' read says why)
+        toast = f"Filter: {filter_words(keys) or 'none'}"
+    return {"toast": line(toast, TOAST_MAX), "back": True, "reload": True}
 
 
 def job_facts(j, d):
@@ -378,8 +574,8 @@ def blocks_text(blocks):
     return "\n".join(out)
 
 
-def card(j, source):
-    """One review card: what the job is, and what you can do about it."""
+def card(j, source, pick=None):
+    """One review card: what the job is, and what you can do about it (pick: the Filter action, for an app that can)."""
     gui = _gui()
     try:
         d = gui.job(j["id"])
@@ -397,6 +593,7 @@ def card(j, source):
                         {"label": "Not for me", "act": {**decide, "decision": "no"}, "icon": "\u25cb"},
                         {"label": "Skip for now", "local": "next"},
                         {"label": "Details", "go": f"job/{j['id']}", "icon": "\u24d8"},
+                        *([pick] if pick else []),
                         {"label": "Back to the list", "local": "close"}]}
 
 
@@ -812,6 +1009,8 @@ def act(body):
         return session_act(body)
     if do == "start":
         return start_act(body)
+    if do == "filter":
+        return filter_act(body)
     if do == "widget":  # the app keeps it where the Even app's widget reads it (store.ts WIDGET)
         return {"token": _review().widget_token(gui.REQUEST.device["hash"])}
     if do == "run_answer":
@@ -1064,18 +1263,28 @@ def clock():
 
 
 def widget_out(head, main, items=(), foot=(), side=()):
-    """The widget's boxes (glasses/widget/layout.json: head, main, list and foot on the card; head, main, list and side
-    expanded), plain ASCII, a line each within what its box shows."""
+    """The widget's boxes (glasses/widget/layout.json; the card: head, main, list and foot; expanded: head, main and
+    list on the left, side on the right), in the glasses' font: a line under the top line, each line cut to its box's
+    width (px), so none wraps and pushes the lines under it out of the box. list: 6 lines (the card shows 4)."""
     def box(lines, width, n):
-        return clip("\n".join(clip(glyphs(x), width) for x in [x for x in lines if x][:n]), WIDGET_MAX) or " "
-    return {"head": box([head], 40, 1), "main": box([main], WIDGET_LINE, 1), "list": box(list(items)[:8], WIDGET_LINE, 8),
-            "foot": box(foot, WIDGET_LINE, 3), "side": box(side, SIDE_LINE, 9)}
+        return clip("\n".join(fit(glyphs(x), width) for x in [x for x in lines if x][:n]), WIDGET_MAX) or " "
+    return {"head": box([head, WIDGET_RULE], WIDGET_PX, 2), "main": box([main], WIDGET_PX, 1),
+            "list": box(items, WIDGET_PX, 6), "foot": box(foot, WIDGET_PX, 2), "side": box(side, SIDE_PX, 9)}
 
 
 def widget(body, rid=None):
     """The Dashboard widget's text (POST /api/glasses/widget {"token"}; docs/GLASSES.md, WIDGET), every minute while
     the Even app runs. A token that is no glasses device's (review.widget_device) gets how to link it, nothing else.
-    Even's recipient id (rid, its X-EvenHub-Recipient-Id) is noted for those glasses: their notifications ask with it."""
+    Even's recipient id (rid, its X-EvenHub-Recipient-Id) is noted for those glasses: their notifications ask with it.
+    Drawn by the glasses in their font, as an app from protocol 3 (its symbols)."""
+    mode = _UNICODE.set(True)
+    try:
+        return _widget(body, rid)
+    finally:
+        _UNICODE.reset(mode)
+
+
+def _widget(body, rid):
     gui, review = _gui(), _review()
     dev = review.widget_device(body.get("token"))
     if not dev:
@@ -1088,24 +1297,50 @@ def widget(body, rid=None):
     task = gui.APP.task
     asks = bool(task and task.state == "running" and task.question)
     n = len(waits) + asks
-    w, c, ii = st.get("week") or {}, st.get("counts") or {}, st.get("internships") or {}
+    c, ii = st.get("counts") or {}, st.get("internships") or {}
     a = gui.assistants()
     working = len(a["sessions"])
     ready = ready_count(queue_soon(WIDGET_QUEUE_S, read=False)) if config.REMOTE_ASSIST else None
-    reviews = ([f"{c.get('review', 0)} co-ops to review"] if st.get("coop_updates", True) else []) + \
-        ([f"{ii.get('review', 0)} internships to review"] if ii.get("on") else [])
-    items = (["Apply run: asks you"] if asks else []) + \
-        [f"{x.get('company') or 'An assistant'}: {SHORT.get(x.get('status'), 'waits')}" for x in waits]
-    if not items:
-        items = reviews + ([f"Assistants: {working} working"] if working else [])
-    week = f"Week {w.get('applied', 0)}/{w.get('max', 0)} | Total {w.get('total', 0)}/{w.get('max_total', 0)}"
-    foot = [week] + ([task_line(task)] if task else [])
-    side = ["To review:"] + [f" {x.replace(' to review', '')}" for x in reviews] + \
-        [f"Assistants: {working}/{a['slots']}"] + ([f"Start: {ready} ready"] if ready else []) + \
-        [f"Week {w.get('applied', 0)}/{w.get('max', 0)}", f"Total {w.get('total', 0)}/{w.get('max_total', 0)}"] + \
-        ([task_line(task)] if task else [])
-    main = f"{n} wait{'s' if n == 1 else ''} on you" if n else "Nothing waits on you"
-    return widget_out(f"NUauto | {clock()}", main, items, foot, side)
+    reviews = ([(c.get("review", 0), "co-ops")] if st.get("coop_updates", True) else []) + \
+        ([(ii.get("review", 0), "internships")] if ii.get("on") else [])
+    if n:
+        main = f"\u25c6 {n} wait{'s' if n == 1 else ''} on you"
+        items = (["Apply run: asks you"] if asks else []) + \
+            [f"{x.get('company') or 'An assistant'}: {SHORT.get(x.get('status'), 'waits')}" for x in waits]
+    else:
+        main = "\u221a Nothing waits on you"
+        items = [f"{k} {word} to review" for k, word in reviews] + \
+            ([f"{working} assistant{'s' * (working != 1)} working"] if working else []) + \
+            ([f"Start an assistant: {ready} ready"] if ready else [])
+    numbers, short = widget_numbers(st)
+    foot = numbers[:1] + ([task_line(task)] if task else numbers[1:2])
+    # the expanded view's right column: what is left to review, the assistants, the run, then the numbers
+    groups = [[f"{k} to review" for k, _ in reviews] if len(reviews) < 2 else
+              ["To review:"] + [f"{bullet()}{k} {word}" for k, word in reviews],
+              [f"Assistants: {working} of {a['slots']}"] + ([f"Start: {ready} ready"] if ready else []) +
+              ([task_line(task)] if task else []),
+              short]
+    side = []
+    for g in groups:
+        side += ([SIDE_RULE] if side and g else []) + g
+    return widget_out(f"NUauto{sep()}{clock()}", main, [bullet() + x for x in items], foot, side)
+
+
+def widget_numbers(st):
+    """The widget's numbers, (for the card, for the expanded view's narrow column): this week's applications and the
+    total, of their limits; with co-op updates off there are none to count (2026-12-17, my request: "don't include the
+    20 weekly 99 total limit"): the internships' (sent in the last 7 days, sent in all, approved: no limit there), as
+    the page's Today card, or nothing (the Other jobs tab not read yet)."""
+    if st.get("coop_updates", True):
+        w = st.get("week") or {}
+        week, total = f"Week {w.get('applied', 0)}/{w.get('max', 0)}", f"Total {w.get('total', 0)}/{w.get('max_total', 0)}"
+        return [f"{week}{sep()}{total}"], [week, total]
+    ii = st.get("internships") or {}
+    if not (ii.get("on") and ii.get("rows")):
+        return [], []
+    week, sent, ok = ii.get("week", 0), ii.get("sent", 0), ii.get("approved", 0)
+    return ([f"Sent: {week} this week{sep()}{sent} in all"] + ([f"Approved, to apply: {ok}"] if ok else []),
+            [f"{week} sent this week", f"{sent} sent in all"] + ([f"Approved: {ok}"] if ok else []))
 
 
 NOTIFY = {"approve": "Ready to submit: it waits for your OK (NUauto > Waiting on you).",
