@@ -138,6 +138,23 @@ try:
         assert state()["text"] == card
         rows = json.load(open(os.path.join(DEMO_DIR, "local", "demo_sheet_DEMO-SHEET.json")))["rows"]
         assert not any(r[1] == company and r[3] == "Approved" for r in rows), rows
+
+        # ---- Review's filters: a kind of work, the cards read again with only that kind; then every card again
+        press("tap")
+        choose("Filter: all")
+        wait_head("Filter co-ops: all ")
+        assert state()["lines"] and all(x.startswith("\u25a1 ") for x in state()["lines"]), state()["lines"]
+        kind, n = re.fullmatch(r"(.+) \((\d+)\)", state()["items"][0]).groups()
+        shot(page, "05-filters")
+        choose(state()["items"][0])
+        wait_head(f"Co-ops \u00b7 {kind} 1/{n}", 20)
+        shot(page, "05-filtered")
+        press("tap")
+        choose(f"Filter: {kind}")
+        wait_head(f"Filter co-ops: {n} of ")
+        assert state()["lines"][1] == f"\u25a3 {kind} ({n})", state()["lines"]
+        choose(next(x for x in state()["items"] if x.startswith("Show all ")))
+        wait_head("Review co-ops 1/", 20)
         press("double")  # (back: home)
         page.wait_for_function("() => window.__glasses.state().head.startsWith('NUauto \u00b7') || "
                                "window.__glasses.state().head.includes('waiting \u00b7 NUauto \u00b7')")

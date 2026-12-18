@@ -240,8 +240,9 @@ THE GLASSES (glasses.py, glasses/ (the Even Hub app); gui.py's /api/glasses/* in
   credentials; each device's first Origin is logged once | gui.Handler.do_OPTIONS, _send, _glasses_post;
   glasses.note_origin | test_glasses
 - A glasses key does only what its screens offer, through the page's own functions (gui.review, decide, undo,
-  assistant_post, answer, stop): never Start a run (SAFETY RULES 7), never settings, answers, pairing or typed text |
-  glasses.act, session_act | test_glasses
+  assistant_post, answer, stop): never Start a run (SAFETY RULES 7), never settings, answers, pairing or typed text
+  (Review's filters only narrow what those glasses' cards show: kept in memory, never in a setting) | glasses.act,
+  session_act, filter_act | test_glasses
 - Approving a Submit from the glasses: the guard's own question shown whole (longer than TEXT_LONG: not offered, and the
   homelab refuses the approve), read to its last screen when it has more than one, then a hold of HOLD_MS that approves
   only on the let-go after it armed (an early let-go, another touch, or no let-go within HOLD_GIVE_UP_MS approves

@@ -11,11 +11,11 @@ WHAT IT IS (2026-12-17, my request: "handle job applications from my glasses")
   paired device: the phone must be on the tailnet.
 - The homelab builds every screen (glasses.py); the app only draws them and sends back what you chose. NUauto's rules
   stay in Python, and most changes deploy with main: no new upload of the app.
-- What it does: Review new jobs (co-ops and internships: Approve, Not for me, Skip, Details, Undo for a minute); Waiting
-  on you (assistant sessions: approve or decline a Submit, End it as on the page); an Apply run (its multiple-choice
-  questions, Skip this job, Stop, Force stop); Today (this week's numbers); voice answers to an assistant session (VOICE);
-  Start an assistant on a row of the homelab's queue (START AN ASSISTANT); a Dashboard widget and notifications when
-  something waits on you (WIDGET AND NOTIFICATIONS).
+- What it does: Review new jobs (co-ops and internships: Approve, Not for me, Skip, Details, Undo for a minute, Filter);
+  Waiting on you (assistant sessions: approve or decline a Submit, End it as on the page); an Apply run (its
+  multiple-choice questions, Skip this job, Stop, Force stop); Today (this week's numbers); voice answers to an assistant
+  session (VOICE); Start an assistant on a row of the homelab's queue (START AN ASSISTANT); a Dashboard widget and
+  notifications when something waits on you (WIDGET AND NOTIFICATIONS).
 - What it never does: start an Apply run (SAFETY RULES 7: Start stays on the laptop or the phone's page), type anything
   but what you said and read back (VOICE; an Apply run's question that needs words still says "answer on your phone"),
   change settings, answers or pairing.
@@ -53,7 +53,8 @@ INSTALL (after the merge, once the homelab runs it)
   homelab says "update app" and is offered no voice). 0.3.0 is one: it keeps the widget's token for the widget, and
   carries the widget when the build found the homelab's HTTPS address (its key carries over: no pairing again). 0.4.0
   is one: boxes, the bottom line, icons and the font's symbols (DISPLAY; protocol 3: an older app keeps plain ASCII and
-  says "update app").
+  says "update app"). 0.5.0 is one: Review's filters (protocol 4: an older app keeps every card, offers no Filter and
+  says "update app") and the widget's new layout (its boxes inside Even's margins: WIDGET AND NOTIFICATIONS).
 
 GESTURES (the R1 ring or the temples; every screen's bottom line says what they do there: DISPLAY)
   swipe down / up    a list: moves the highlight. A text: the next screen / the one before (a long text shows a screen
@@ -71,15 +72,17 @@ GESTURES (the R1 ring or the temples; every screen's bottom line says what they 
   first line, so a stray tap does nothing.
 
 SCREENS
-- Home: the top line "NUauto · 7/11 wk · 52/99" (this week's count, the total); Waiting on you (n) first, Review co-ops,
-  Review internships, Start an assistant (n ready; with the homelab's assistant on), Apply run (while one runs), Today,
+- Home: the top line "NUauto · 7/11 wk · 52/99" (this week's count, the total; with co-op updates off there are no
+  co-op limits to show: "NUauto · 2 this wk · 14 sent", the internships sent in the last 7 days and in all, as the page's
+  Today card; 2026-12-17, my request); Waiting on you (n) first, Review co-ops, Review internships ("(12 of 1012)" while
+  a filter is on), Start an assistant (n ready; with the homelab's assistant on), Apply run (while one runs), Today,
   Refresh.
 - The top line of any screen starts with "● 2 waiting" when something waits on you (not on the waiting screens), with
   "offline" when the last read failed (the screen may be old), with "update app" when the homelab is newer.
 - A list's lines start with an icon (DISPLAY); a card starts with the company and title over a line across it.
 - Review: a card a job (company, title, pay, place, match, closes, why; then the posting, about three screens), read 25
   at a time, the next ones before the end. Approve / Not for me act at once (the top line says so; Undo for a minute in
-  the actions). Skip; Details (the whole posting, up to 4000 characters).
+  the actions). Skip; Details (the whole posting, up to 4000 characters); Filter (FILTERS).
 - Waiting on you: the sessions, what waits on you first (approve submit?, went through?, answer it, its terminal asks),
   and a run's question. A session: what it says, and its actions: Review and approve submit, Decline submit, the End
   menu (it went through, not submitted, drop it (why), requires free-response, do it on the laptop) or the finish
@@ -146,11 +149,34 @@ START AN ASSISTANT (2026-12-17, my request: "how do we start agent sessions?"; g
   the list; the session then shows under Waiting on you / Assistants. review.log names the glasses.
 - The queue is the page's (two sheet reads, kept 20 s); the home screen's count is read behind its first read.
 
+REVIEW'S FILTERS (2026-12-17, my request: "in review mode you can set filters"; glasses.py filter_screen / filter_act)
+- A card's actions (and the end of the cards) have Filter: all (▽). Its screen lists the page's Insights chips: the kinds
+  of work (most first), Massachusetts, Remote, your tags, and NUworks' Featured for co-ops (the search's "featured"),
+  each with how many jobs it would show next to the ones on; one that would show none is left out (as Insights). ▣ on,
+  □ off; the ones on first, then "Show all n: no filters".
+- A tap puts one on (a kind of work takes the place of another: a job has one, as the page's kind-of-work menu) or takes
+  it off, then goes back to the cards, read again from the first ("12 of 1012 internships: Software" on the top line).
+  The cards' top line names them ("Internships · Software, Massachusetts 3/12"); none left: says so, and its actions
+  offer Filter again.
+- Each pair of glasses its own, per list (co-ops, internships), kept on the homelab in memory (a restart of nuauto-web, as
+  a deploy, forgets them; Home's "(12 of 1012)" shows they are on). Never the page's Review, never a setting.
+- A job's facets: insights.facets (its places, kind of work, your tag as the pool worked it out), worked out once for
+  each list Review makes (glasses.job_facets).
+
 WIDGET AND NOTIFICATIONS (2026-12-17, my request: "can we make a widget?"; glasses.py widget / notify, glasses/widget/)
-- Even's Dashboard (Even app 2.5.0 or later): five slots, a card (352 x 288) that expands (576 x 288); text only, no taps.
-  NUauto's: the time it was made ("NUauto | 4:05 PM": the glasses keep the last one while the Even app is closed), how
-  many wait on you, what (Acme Robotics: approve submit?, ...) or, when nothing waits, what is left to review; the week
-  and the total, the run; expanded, beside it: to review, assistants busy, Start: n ready.
+- Even's Dashboard (Even app 2.5.0 or later): five slots, a card (352 x 288) that expands (576 x 288); text only, no taps
+  (Even's widget docs: font size 20, 28 px lines, text from the top left of its box, wrapped and clipped there; no
+  borders in a widget).
+- NUauto's (2026-12-17, my request: "make the widget look nicer", "the very corner of the widget gets cut off"): its
+  boxes 16 px inside the card's edges (24 px left and right when expanded), as Even's own example (they sat on the
+  edges, and the card's corners cut them). In the glasses' font, as the app's screens: the time it was made ("NUauto ·
+  4:05 PM": the glasses keep the last one while the Even app is closed) over a line across; "◆ 2 wait on you" and what
+  (• Acme Robotics: approve submit?, ...), or "√ Nothing waits on you" and what is left to review, the assistants,
+  Start: n ready; at the bottom the week and the total of their limits (with co-op updates off there are none: the
+  internships sent this week and in all, and approved, as the page's Today card; my request: "don't include the 20
+  weekly 99 total limit"), and the run. Expanded: the same on the left; on the right what is left to review, the
+  assistants, the run and those numbers, between lines. Each line is cut to its box's width by the font's widths
+  (glasses.py px: the table of layout.ts), so none wraps and pushes the lines under it out of its box.
 - The Even app itself asks the homelab (not the app's page), every minute while it runs: POST /api/glasses/widget with
   the widget's token. The token: read-only, one per glasses device (review.widget_token: made from its key's hash with
   the homelab's secret, the same each time), good for nothing once the device is unpaired. The app asks for it once a run
@@ -212,8 +238,8 @@ ascii on this display, and it would be nice to have some boxes/clear formatting,
   talk"), "● tap: actions", "●● back". While you hold: "Keep holding..." / "Let go now: approve".
 - Icons (app.ts itemIcon; the homelab may send its own: an item's "icon"): ▶ opens a screen, ● does something (asks
   Yes / No first when it has consequences), ◀ back / close / No, ▼ the next card, ♪ talk, ○ Refresh; the homelab's: ★
-  Approve and Review and approve submit, ○ Not for me and Decline, ⓘ Details, ◆ Waiting on you, ■ Stop. A Yes / No:
-  "◀ No, go back" first, "√ Yes: ...". Undo: ◁.
+  Approve and Review and approve submit, ○ Not for me and Decline, ⓘ Details, ◆ Waiting on you, ■ Stop, ▽ Filter (▣ / □:
+  a filter on / off). A Yes / No: "◀ No, go back" first, "√ Yes: ...". Undo: ◁.
 - Text (glasses.py, for an app from protocol 3): a middle dot between facts ("$32/h · Boston, MA"), • for a list's
   points, a line across a card under its company and title (and under a session's, and between a Submit's what / where
   and its list), accented letters as they are, the font's "…" when a text is cut. An older app still gets plain ASCII.
@@ -260,23 +286,27 @@ WHAT THE SIMULATOR SHOWED (Even's evenhub-simulator 0.9.5; `nuauto glasses sim -
   its silence read 128 (a small offset, harmless).
 
 PROTOCOL (homelab <-> app; glasses.py's docstring has every field)
-- GET /api/glasses/screen?id= home | today | review/<nuworks|intern> (&after=<id>: the next cards) | job/<id> | waiting |
-  session/<slot>/<key> | submit/<slot>/<key> | drop/<slot>/<key> | reply/<slot>/<key>/<clip> | run | ping, &v=<the
-  app's protocol> -> {title, kind: menu | deck | text, items | cards | text, actions, hold, talk, read_to_end, poll,
-  attention, version, protocol}. An item: go | act (+ confirm) | local | voice ({slot, key[, clip]}: talk, tap to stop).
-- POST /api/glasses/act {do, ...} -> {toast, undo, go, back, done} ({token} for do "widget"). POST /api/glasses/pair
-  {code, name} -> {key, name}. POST /api/glasses/voice?slot=&key=[&clip=][&rate=] (raw PCM, application/octet-stream)
-  -> {go: reply/...}. Also start | start/why | start/<jobs|other>-<row> screens (START AN ASSISTANT).
+- GET /api/glasses/screen?id= home | today | review/<nuworks|intern> (&after=<id>: the next cards) |
+  filter/<nuworks|intern> | job/<id> | waiting | session/<slot>/<key> | submit/<slot>/<key> | drop/<slot>/<key> |
+  reply/<slot>/<key>/<clip> | run | ping, &v=<the app's protocol> -> {title, kind: menu | deck | text, items | cards |
+  text, actions, hold, talk, read_to_end, poll, attention, version, protocol}. An item: go | act (+ confirm) | local |
+  voice ({slot, key[, clip]}: talk, tap to stop).
+- POST /api/glasses/act {do, ...} -> {toast, undo, go, back, reload, done} ({token} for do "widget"; reload: the screen
+  under it is read again from its start, as the cards after do "filter" {source, only: [facet keys]}). POST
+  /api/glasses/pair {code, name} -> {key, name}. POST /api/glasses/voice?slot=&key=[&clip=][&rate=] (raw PCM,
+  application/octet-stream) -> {go: reply/...}. Also start | start/why | start/<jobs|other>-<row> screens (START AN
+  ASSISTANT).
 - The Even app's own (no key, no X-NUauto; JSON): POST /api/glasses/widget {token} -> {head, main, list, foot, side}
   (glasses/widget/manifest.json's responseMap); POST /api/glasses/notify {receivedIds} (X-EvenHub-Recipient-Id, or an
   early build's X-EvenHub-Device-SN) -> {notification: {available, id, title, description} | null}.
 - Through Tailscale HTTPS the glasses' routes also take the homelab's Tailscale name as Host (glasses.host_ok); the
   127.0.0.1 listener serves nothing else.
 - Every screen fits the glasses (20 items of 58 bytes; cards 990 bytes, other texts 4000); version is a hash: unchanged =
-  nothing drawn again. An item may carry "icon" (one symbol of GLYPHS). PROTOCOL = 3 on both sides (2: voice; 3: text
-  in the glasses' font and icons); a newer homelab says "update app", voice goes only to an app that reads with v=2 or
-  later, and more than ASCII only to one with v=3 or later (glasses.UNICODE_PROTOCOL: the mode is per read, so the
-  widget, notifications and toasts stay ASCII).
+  nothing drawn again. An item may carry "icon" (one symbol of GLYPHS). PROTOCOL = 4 on both sides (2: voice; 3: text
+  in the glasses' font and icons; 4: Review's filters: a deck's own "actions" for the end of its cards, an act's
+  "reload"); a newer homelab says "update app", voice goes only to an app that reads with v=2 or later, more than ASCII
+  only to one with v=3 or later (glasses.UNICODE_PROTOCOL: the mode is per read, so notifications and toasts stay ASCII;
+  the widget is drawn in the font), and Filter only to one with v=4 or later (glasses.FILTER_PROTOCOL).
 
 COMMANDS
   nuauto glasses pair [<name>]     a pairing code (the laptop asks the homelab over ssh)
@@ -316,5 +346,6 @@ that Host), the exit dialog, which gesture opens Even's menu (it must not be a h
 999-byte limits, a beta build with the phone locked, the boxes, symbols and widths
 of DISPLAY / THE FONT on the glasses' own font (measured in the simulator only); voice: the glasses' own microphone (its rate, its sound in a noisy
 room), the permission prompt, a hold of many seconds on the ring, Whisper's times on the homelab itself; the widget on
-the Dashboard (its look: the boxes' sizes are guesses from the font), the token from the app's storage reaching it,
-notifications (Even app 2.5.0+), Tailscale HTTPS for the homelab, Start an assistant on the homelab.
+the Dashboard (its look: its margins are Even's example's, its symbols and widths the app's font's, not measured there;
+Review's filters there), the token from the app's storage reaching it, notifications (Even app 2.5.0+), Tailscale HTTPS
+for the homelab, Start an assistant on the homelab.

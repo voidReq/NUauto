@@ -2,20 +2,20 @@
   "card": {
     "containerTotalNum": 4,
     "textObject": [
-      {"containerID": 1, "containerName": "head", "xPosition": 0, "yPosition": 0, "width": 352, "height": 28, "content": "NUauto"},
-      {"containerID": 2, "containerName": "main", "xPosition": 0, "yPosition": 32, "width": 352, "height": 28, "content": "Loading..."},
-      {"containerID": 3, "containerName": "list", "xPosition": 0, "yPosition": 64, "width": 352, "height": 140, "content": " "},
-      {"containerID": 4, "containerName": "foot", "xPosition": 0, "yPosition": 204, "width": 352, "height": 84, "content": " "}
+      {"containerID": 1, "containerName": "head", "xPosition": 16, "yPosition": 16, "width": 320, "height": 56, "content": "NUauto"},
+      {"containerID": 2, "containerName": "main", "xPosition": 16, "yPosition": 72, "width": 320, "height": 28, "content": "Loading..."},
+      {"containerID": 3, "containerName": "list", "xPosition": 16, "yPosition": 100, "width": 320, "height": 112, "content": " "},
+      {"containerID": 4, "containerName": "foot", "xPosition": 16, "yPosition": 216, "width": 320, "height": 56, "content": " "}
     ],
     "imageObject": []
   },
   "expanded": {
     "containerTotalNum": 4,
     "textObject": [
-      {"containerID": 1, "containerName": "head", "xPosition": 0, "yPosition": 0, "width": 576, "height": 28, "content": "NUauto"},
-      {"containerID": 2, "containerName": "main", "xPosition": 0, "yPosition": 32, "width": 352, "height": 28, "content": "Loading..."},
-      {"containerID": 3, "containerName": "list", "xPosition": 0, "yPosition": 64, "width": 352, "height": 224, "content": " "},
-      {"containerID": 4, "containerName": "side", "xPosition": 362, "yPosition": 32, "width": 214, "height": 256, "content": " "}
+      {"containerID": 1, "containerName": "head", "xPosition": 24, "yPosition": 16, "width": 320, "height": 56, "content": "NUauto"},
+      {"containerID": 2, "containerName": "main", "xPosition": 24, "yPosition": 72, "width": 320, "height": 28, "content": "Loading..."},
+      {"containerID": 3, "containerName": "list", "xPosition": 24, "yPosition": 100, "width": 320, "height": 168, "content": " "},
+      {"containerID": 4, "containerName": "side", "xPosition": 360, "yPosition": 16, "width": 192, "height": 252, "content": " "}
     ],
     "imageObject": []
   }

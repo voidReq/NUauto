@@ -127,6 +127,15 @@ finally:
     glasses._UNICODE.reset(token)
 assert glasses.clip("x" * 80, 20) == "x" * 17 + "..."                          # (ASCII again: the mode is per read)
 
+# ---- the glasses' font: glasses.py's widths (the widget's lines are cut by them) are the app's (glasses/src/layout.ts)
+_ts = open(os.path.join(ROOT, "glasses", "src", "layout.ts"), encoding="utf-8").read()
+_ts = _ts[_ts.index("for (const [w, chars] of ["):_ts.index("] as [number, string][])")]
+_ts_widths = {c: int(w) for w, a, b in re.findall(r"\[(\d+), (?:'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\")\]", _ts)
+              for c in (a or b).replace("\\\\", "\\")}
+assert len(_ts_widths) > 150 and _ts_widths == glasses.WIDTHS, set(_ts_widths.items()) ^ set(glasses.WIDTHS.items())
+assert glasses.px("Mi") == 21 and glasses.px("\u00e9") == glasses.px("e") == 10 and glasses.px("\u2603") == glasses.WIDE
+assert glasses.fit("m" * 30, 100) == "m" * 5 + "\u2026" and glasses.fit("ok", 100) == "ok"
+
 
 def eventually(check, what, seconds=60):
     end = time.time() + seconds
@@ -262,6 +271,47 @@ try:
         assert "Other jobs" in r["toast"], r
         assert act(r["undo"]["act"])["toast"] == "Undone."
 
+    # ---- Review's filters (an app from protocol 4): a Filter action on every card and at the end; its screen lists the
+    # page's Insights chips with how many each shows; a tap sets one, back to the cards read again (reload); an older
+    # app keeps every card
+    d4 = screen("review/nuworks", v=4)
+    pick = {"label": "Filter: all", "go": "filter/nuworks", "icon": "\u25bd"}
+    assert d4["cards"][0]["actions"][-2:] == [pick, {"label": "Back to the list", "local": "close"}], d4["cards"][0]
+    assert d4["actions"] == [pick, {"label": "Refresh", "act": {"do": "refresh"}}, {"label": "Back", "local": "back"}]
+    assert "actions" not in screen("review/nuworks", v=3) and pick not in screen("review/nuworks", v=3)["cards"][0]["actions"]
+    every = d4["total"]
+    f = screen("filter/nuworks", v=4)
+    assert f["title"] == f"Filter co-ops: all {every}" and f["kind"] == "menu" and f["items"], f
+    assert all(i["icon"] == "\u25a1" and i["act"]["do"] == "filter" for i in f["items"]), f["items"]
+    kind = f["items"][0]                                                        # (the kinds of work first, most first)
+    name, n = re.fullmatch(r"(.+) \((\d+)\)", kind["label"]).groups()
+    n = int(n)
+    assert kind["act"] == {"do": "filter", "source": "nuworks", "only": [kind["act"]["only"][0]]}
+    assert kind["act"]["only"][0].startswith("cat:") and 0 < n <= every
+    r = act(kind["act"])
+    assert r == {"toast": f"{n} of {every} co-ops: {name}", "back": True, "reload": True}, r
+    d = screen("review/nuworks", v=4)
+    assert d["title"] == f"Co-ops \u00b7 {name}: {n}" and d["total"] == n == len(d["cards"]), (d["title"], n)
+    assert d["cards"][0]["actions"][-2]["label"] == f"Filter: {name}" and screen("review/nuworks")["total"] == every
+    assert f"Review co-ops ({n} of {every})" in [i["label"] for i in screen("home", v=4)["items"]]
+    f = screen("filter/nuworks", v=4)
+    assert f["title"] == f"Filter co-ops: {n} of {every}"
+    assert f["items"][:2] == [{"label": f"Show all {every}: no filters", "act": {"do": "filter", "source": "nuworks", "only": []}},
+                              {"label": f"{name} ({n})", "icon": "\u25a3", "act": {"do": "filter", "source": "nuworks", "only": []}}]
+    for i in f["items"][2:]:                       # (another kind of work takes its place; a place or a tag adds to it)
+        keys = i["act"]["only"]
+        assert i["icon"] == "\u25a1" and sum(k.startswith("cat:") for k in keys) == 1 and keys != kind["act"]["only"], i
+        assert all(k.startswith("cat:") for k in keys) or kind["act"]["only"][0] in keys, i
+    assert act({"do": "filter", "source": "nuworks", "only": ["cat:nope"]}, expect=409)["error"].startswith(
+        "That filter is no longer offered")
+    two = [i["act"]["only"][0] for i in screen("filter/nuworks", v=4)["items"][2:] if i["act"]["only"][0].startswith("cat:")]
+    if two:
+        assert act({"do": "filter", "source": "nuworks", "only": kind["act"]["only"] + two[:1]}, expect=409)
+    assert act({"do": "filter", "source": "nope", "only": []}, expect=409)["error"] == "Unknown filter."
+    assert act({"do": "filter", "source": "nuworks", "only": "cat:x"}, expect=409)["error"] == "Unknown filter."
+    assert act({"do": "filter", "source": "nuworks", "only": []})["toast"] == f"All {every} co-ops: no filters"
+    assert screen("review/nuworks", v=4)["total"] == every and screen("filter/nuworks", v=4)["title"].endswith(f"all {every}")
+
     # ---- the assistant's sessions: what waits first; approving a Submit needs the hold and that approval's id
     waiting = screen("waiting")
     labels = [i["label"] for i in waiting["items"]]
@@ -392,14 +442,27 @@ try:
     assert status == 200 and headers["cache-control"] == "no-store", (status, headers)
     manifest = json.load(open(os.path.join(ROOT, "glasses", "widget", "manifest.json")))
     assert sorted(w) == sorted(manifest["data"]["responseMap"]) == sorted(manifest["bindings"]), w  # (every box filled)
-    assert w["head"].startswith("NUauto | ") and w["main"] == "3 wait on you", w
-    assert w["list"].split("\n")[0] == "Acme Robotics: approve submit?", w["list"]
-    assert w["foot"].startswith("Week ") and "Total " in w["foot"] and w["side"].startswith("To review:"), w
-    assert all(plain(v) and len(v) <= glasses.WIDGET_MAX for v in w.values()), w
+    # (in the glasses' font, as the app's screens: a line under the top line, symbols, dots; each line within its box)
+    assert w["head"].startswith("NUauto \u00b7 ") and w["head"].split("\n")[1] == glasses.WIDGET_RULE, w
+    assert w["main"] == "\u25c6 3 wait on you" and w["list"].split("\n")[0] == "\u2022 Acme Robotics: approve submit?", w
+    assert w["foot"].startswith("Week ") and " \u00b7 Total " in w["foot"] and w["side"].startswith("To review:"), w
+    for k, v in w.items():
+        assert drawn(v) and size(v) <= glasses.WIDGET_MAX, (k, v)
+        assert all(glasses.px(x) <= (glasses.SIDE_PX if k == "side" else glasses.WIDGET_PX) for x in v.split("\n")), (k, v)
     layout = json.load(open(os.path.join(ROOT, "glasses", "widget", "layout.json")))
-    for view in ("card", "expanded"):
-        boxes = {t["containerName"] for t in layout[view]["textObject"]}
-        assert boxes <= set(manifest["bindings"]) and len(boxes) == layout[view]["containerTotalNum"] <= 8, boxes
+    for view, (width, height) in (("card", (352, 288)), ("expanded", (576, 288))):
+        boxes = layout[view]["textObject"]
+        names = {t["containerName"] for t in boxes}
+        assert names <= set(manifest["bindings"]) and len(names) == layout[view]["containerTotalNum"] <= 8, names
+        for b in boxes:  # (Even's own margins: no text in the card's corners; whole lines of 28 px; Even's 32 bytes)
+            x, y, bw, bh = b["xPosition"], b["yPosition"], b["width"], b["height"]
+            assert 16 <= x and x + bw <= width - 16 and 16 <= y and y + bh <= height - 16 and bh % 28 == 0, (view, b)
+            assert bw >= (glasses.SIDE_PX if b["containerName"] == "side" else glasses.WIDGET_PX) and \
+                size(b["content"]) <= 32, (view, b)
+            assert not any(o is not b and x < o["xPosition"] + o["width"] and o["xPosition"] < x + bw and
+                           y < o["yPosition"] + o["height"] and o["yPosition"] < y + bh for o in boxes), (view, b)
+    sample = json.load(open(os.path.join(ROOT, "glasses", "widget", "fixture.json")))["response"]
+    assert sorted(sample) == sorted(w) and all(drawn(v) and size(v) <= glasses.WIDGET_MAX for v in sample.values())
     assert widget_post("/api/glasses/widget", raw="token=x", headers={"Content-Type": "text/plain"})[0] == 403
     assert widget_post("/api/glasses/widget", raw="[1]")[0] == 400
     assert widget_post("/api/glasses/widget", raw="x" * 40_000)[0] == 403
@@ -581,6 +644,112 @@ try:
     assert "is off" in glasses.start_list()["text"]
 finally:
     glasses._gui, glasses.config.REMOTE_ASSIST, glasses.config.coop_updates = real_gui, real_assist, real_coops
+
+# ---- Review's filters, in process: their counts, a kind of work in place of another, the ones that would show none
+# left out (as on the page's Insights), the order; each pair of glasses its own; refusals
+from nuauto import jobs as njobs  # noqa: E402
+
+TODO = [{"id": "j1", "category": "software", "tag": None}, {"id": "j2", "category": "software", "tag": "AR/XR"},
+        {"id": "j3", "category": "data_ml", "tag": None}, {"id": "j4", "category": "embedded", "tag": None},
+        {"id": "j5", "category": "software"}]  # (j5: no tag worked out: looked for in its posting)
+DETAILS = {"j1": {"location": "Boston, MA"}, "j2": {"location": "Remote"}, "j3": {"location": "Cambridge, MA, USA"},
+           "j4": {"location": "Austin, TX"},
+           "j5": {"location": "Seattle, WA", "title": "XR Intern", "description": "Apps for smart glasses",
+                  "qualifications": "", "skills": []}}
+device = types.SimpleNamespace(device={"id": "g1"})
+fake = types.SimpleNamespace(REMOTE=True, Refused=Refused, NotFound=LookupError, REQUEST=device, job=lambda i: {},
+                             review=lambda mode, source, quick: {"jobs": [dict(j) for j in TODO], "total": len(TODO)},
+                             review_lists=lambda mode, source, quick: ((TODO, [], DETAILS, 1.0), False),
+                             waiting_sessions=lambda: [], APP=types.SimpleNamespace(task=None))
+saved = njobs.CATEGORIES, njobs.PREFS["categories"], njobs.PREFS["tags"], njobs.TAGS
+glasses._gui = lambda: fake
+try:
+    njobs.CATEGORIES = ["software", "data_ml", "embedded"]
+    njobs.PREFS["categories"] = [{"key": "software", "label": "Software"}, {"key": "data_ml", "label": "Data / ML"},
+                                 {"key": "embedded", "label": "Embedded"}]
+    njobs.PREFS["tags"] = [{"name": "AR/XR", "bonus": 5, "phrases": ["smart glasses"]}]
+    njobs.TAGS = [("AR/XR", re.compile(r"\bsmart glasses\b", re.I))]
+    glasses._facets.clear()
+    assert glasses.facet_keys("nuworks") == ["ma", "remote", "cat:software", "cat:data_ml", "cat:embedded", "cat:other",
+                                             "tag:AR/XR", "featured"] and "featured" not in glasses.facet_keys("intern")
+    fx = glasses.job_facets("intern")
+    assert fx["j1"] == {"ma", "cat:software"} and fx["j2"] == {"remote", "cat:software", "tag:AR/XR"}, fx
+    assert fx["j5"] == {"cat:software", "tag:AR/XR"} and fx["j4"] == {"cat:embedded"}, fx
+
+    def menu(sid):
+        s = glasses.screen(sid, {"v": "4"})
+        return s["title"], [(i["label"], i.get("icon"), i["act"]["only"]) for i in s["items"]]
+    assert menu("filter/intern") == ("Filter internships: all 5", [
+        ("Software (3)", "\u25a1", ["cat:software"]), ("Data / ML (1)", "\u25a1", ["cat:data_ml"]),
+        ("Embedded (1)", "\u25a1", ["cat:embedded"]), ("Massachusetts (2)", "\u25a1", ["ma"]),
+        ("Remote (1)", "\u25a1", ["remote"]), ("AR/XR (2)", "\u25a1", ["tag:AR/XR"])])   # (no Other: it shows none)
+    assert glasses.filter_act({"do": "filter", "source": "intern", "only": ["cat:software"]}) == {
+        "toast": "3 of 5 internships: Software", "back": True, "reload": True}
+    d = glasses.screen("review/intern", {"v": "4"})
+    assert [c["id"] for c in d["cards"]] == ["j1", "j2", "j5"] and d["title"] == "Internships \u00b7 Software: 3", d
+    assert d["cards"][0]["actions"][-2] == {"label": "Filter: Software", "go": "filter/intern", "icon": "\u25bd"}
+    assert len(glasses.screen("review/intern", {"v": "3"})["cards"]) == 5                   # (an older app: every card)
+    assert glasses.review_line("intern", 5) == "Review internships (3 of 5)"
+    assert menu("filter/intern") == ("Filter internships: 3 of 5", [
+        ("Show all 5: no filters", None, []), ("Software (3)", "\u25a3", []),
+        ("Data / ML (1)", "\u25a1", ["cat:data_ml"]), ("Embedded (1)", "\u25a1", ["cat:embedded"]),
+        ("Massachusetts (1)", "\u25a1", ["ma", "cat:software"]), ("Remote (1)", "\u25a1", ["remote", "cat:software"]),
+        ("AR/XR (2)", "\u25a1", ["cat:software", "tag:AR/XR"])])
+    device.device = {"id": "g2"}                                                # (other glasses: their own filters)
+    assert glasses.filters("intern") == [] and glasses.review_line("intern", 5) == "Review internships (5)"
+    device.device = {"id": "g1"}
+    glasses.filter_act({"do": "filter", "source": "intern", "only": ["ma", "cat:software"]})
+    assert [c["id"] for c in glasses.screen("review/intern", {"v": "4"})["cards"]] == ["j1"]
+    assert menu("filter/intern")[1][3:] == [("Data / ML (1)", "\u25a1", ["ma", "cat:data_ml"])]  # (the rest show none)
+    glasses.filter_act({"do": "filter", "source": "intern", "only": ["ma", "cat:embedded"]})
+    empty = glasses.screen("review/intern", {"v": "4"})
+    assert empty["cards"] == [] and empty["empty"] == \
+        "No internships to review match Massachusetts, Embedded (5 without filters).", empty
+    assert empty["actions"][0]["label"] == "Filter: Massachusetts, Embedded"
+    for bad in ({"source": "intern", "only": ["cat:software", "cat:data_ml"]}, {"source": "intern", "only": ["featured"]},
+                {"source": "intern", "only": "ma"}, {"source": "x", "only": []}, {"source": "intern", "only": [3]}):
+        try:
+            glasses.filter_act({"do": "filter", **bad})
+            raise AssertionError(f"taken: {bad}")
+        except Refused:
+            pass
+    assert glasses.filter_act({"do": "filter", "source": "intern", "only": []})["toast"] == "All 5 internships: no filters"
+    assert glasses.filters("intern") == [] and menu("filter/intern")[0] == "Filter internships: all 5"
+
+    # the top line and the widget's numbers: no co-op limits while co-op updates are off (the internships' instead)
+    st = {"coop_updates": True, "week": {"applied": 4, "max": 20, "total": 30, "max_total": 99},
+          "internships": {"on": True, "rows": True, "sent": 14, "week": 2, "approved": 3}}
+    assert glasses.week_title(st) == "NUauto | 4/20 wk | 30/99"
+    assert glasses.widget_numbers(st) == (["Week 4/20 | Total 30/99"], ["Week 4/20", "Total 30/99"])
+    st["coop_updates"] = False
+    assert glasses.week_title(st) == "NUauto | 2 this wk | 14 sent"
+    assert glasses.widget_numbers(st) == (["Sent: 2 this week | 14 in all", "Approved, to apply: 3"],
+                                          ["2 sent this week", "14 sent in all", "Approved: 3"])
+    st["internships"]["rows"] = False                               # (the Other jobs tab not read yet: no zeros)
+    assert glasses.week_title(st) == "NUauto" and glasses.widget_numbers(st) == ([], [])
+
+    # the whole widget, co-op updates off, nothing waiting: what is left to review, the assistants, the internships
+    st["internships"]["rows"] = True
+    fake.APP = types.SimpleNamespace(task=None, refresh_soon=lambda s: None)
+    fake.state = lambda: {**st, "counts": {"review": 7}, "internships": {**st["internships"], "review": 1012}}
+    fake.assistants = lambda: {"slots": 3, "sessions": [{}]}
+    real_review = glasses._review
+    glasses._review = lambda: types.SimpleNamespace(widget_device=lambda t: {"hash": "h", "recipients": []},
+                                                    note_recipient=lambda *a: None)
+    try:
+        w = glasses.widget({"token": "t"})
+    finally:
+        glasses._review = real_review
+    assert w["main"] == "\u221a Nothing waits on you" and w["list"].split("\n") == [
+        "\u2022 1012 internships to review", "\u2022 1 assistant working"], w
+    assert w["foot"] == "Sent: 2 this week \u00b7 14 in all\nApproved, to apply: 3", w["foot"]
+    assert w["side"].split("\n") == ["1012 to review", glasses.SIDE_RULE, "Assistants: 1 of 3", glasses.SIDE_RULE,
+                                     "2 sent this week", "14 sent in all", "Approved: 3"], w["side"]
+    assert not re.search(r"Week|Total|/20|/99|co-ops", json.dumps(w)), w
+finally:
+    glasses._gui = real_gui
+    njobs.CATEGORIES, njobs.PREFS["categories"], njobs.PREFS["tags"], njobs.TAGS = saved
+    glasses._facets.clear()
 
 # ---- the Host through Tailscale HTTPS (`tailscale serve`): this machine's own Tailscale name, port 443 or none
 assert glasses.host_ok("nuauto.tail1234.ts.net", "nuauto.tail1234.ts.net")

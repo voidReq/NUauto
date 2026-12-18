@@ -1,8 +1,9 @@
 // What NUauto's homelab page sends the glasses (src/nuauto/glasses.py builds it; docs/GLASSES.md). The server owns every
 // word on screen; this app only draws it and sends back what you chose.
 
-export const PROTOCOL = 3 // 2: voice answers (talk, voice items, reply screens); 3: text in the glasses' font (more than
-//                           ASCII: docs/GLASSES.md, THE FONT) and items' icons. Sent with every read (v=).
+export const PROTOCOL = 4 // 2: voice answers (talk, voice items, reply screens); 3: text in the glasses' font (more than
+//                           ASCII: docs/GLASSES.md, THE FONT) and items' icons; 4: Review's filters (an action's reload, a
+//                           deck's own actions). Sent with every read (v=).
 
 export type Act = { do: string; [key: string]: unknown }
 
@@ -32,7 +33,7 @@ export type Screen = {
   items?: Item[]
   cards?: Card[]
   text?: string
-  actions?: Item[]
+  actions?: Item[] // (text) what a tap offers; (deck) what the end of the cards offers (else Refresh and Back)
   hold?: { label: string; act: Act } // taken by holding the ring for HOLD_MS, never by a tap
   read_to_end?: boolean // the text must be scrolled to its end before the hold works
   talk?: Talk // (text) hold the ring and talk, let go to stop: the answer goes to this session (never with hold)
@@ -52,5 +53,6 @@ export type ActResult = {
   done?: string // a job decided: its card leaves the deck
   go?: string
   back?: boolean
+  reload?: boolean // (after back) the screen under it changed (Review's filters): read it again from its start
   token?: string // (do: 'widget') the Dashboard widget's token
 }
