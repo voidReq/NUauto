@@ -1122,6 +1122,13 @@ for name in ("Verify you are human", "Verify that you're a human", "Are you a ro
 for name in ("First Name", "Verify your email address", "Robotics experience", "Humane Society volunteer"):
     assert "captcha" not in assist.parse_refs(f'- textbox "{name}" [ref=z1]')["z1"], name
 assert assist.parse_refs('- iframe [ref=f1]:\n  - button "Go" [ref=f2]')["f2"] == {"role": "button", "name": "Go"}  # no name: not one
+# (2026-12-21) a name with ": " in it: Playwright single-quotes the line, any ' doubled; it was skipped (never clickable)
+q = assist.parse_refs("- combobox [ref=e1]:\n  - 'option \"Networking: Professional Group\" [ref=f4e586]'\n"
+                      "  - 'option \"It''s: fine\" [ref=e3] [cursor=pointer]'\n- 'button \"Apply: now\" [ref=e4]':\n"
+                      "  - text: x\n- 'checkbox \"Security check: are you human?\" [ref=e5]'")
+assert q["f4e586"] == {"role": "option", "name": "Networking: Professional Group"} and q["e3"]["name"] == "It's: fine", q
+assert q["e4"] == {"role": "button", "name": "Apply: now"} and q["e5"].get("captcha"), q
+ok({**fresh(), "refs": q}, B + "browser_click", {"target": "f4e586"})
 # the guard: any action on a captcha ref is refused, whatever the tool
 for ref in ("c3", "c5", "c6", "c8", "c11", "c12"):
     for tool in ("browser_click", "browser_hover", "browser_type", "browser_select_option"):
