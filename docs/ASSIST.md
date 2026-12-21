@@ -110,7 +110,8 @@ asking all their questions at once")
   them. Each command holds local/answers.lock (no answer lost between sessions).
 - A field the bank can't answer gets the agent's best guess (from my resume, notes, writeups, the posting, my saved
   answers), recorded with `guess` and a reason (200 characters). Never over a saved answer, one I gave this run, or a
-  leave-blank one. Always-ask questions are guessed too and confirmed with `once`. It asks right away only for
+  leave-blank one. An answer handed out this run without the field's options (`answer` with no --option) that isn't
+  one of them once listed doesn't count: that field takes a guess (2026-12-21; it was refused as "answered already"). Always-ask questions are guessed too and confirmed with `once`. It asks right away only for
   captchas, email codes, sign-in trouble and a required field it can't guess.
 - At the last page `guesses` lists every open guess; it sends me one message, essays in full. My answers: `save` (kept
   for next time; refuses an always-ask question, an already saved one, and today's date, within a week:

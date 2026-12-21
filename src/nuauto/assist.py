@@ -1175,7 +1175,8 @@ def link_login_cmd(argv):
 def record_guess(state, entries, a):
     """guess "<label>" "<value>" --why "<what it is based on>" [--option ...] [--essay]: the agent filled its best guess
     and goes on; the user answers every guess at the end. Never over a saved answer, one the user gave this run, or a
-    leave-blank one. An ask-every-time question may be guessed (marked: the user confirms it every time, with once)."""
+    leave-blank one; an answer handed out this run that is not among the field's options doesn't count. An
+    ask-every-time question may be guessed (marked: the user confirms it every time, with once)."""
     if a.value is None:
         return {"error": 'guess needs your guess: guess "<label>" "<value>" --why "<what it is based on>"'}
     if not a.why.strip() or "\n" in a.why or len(a.why) > MAX_WHY:
@@ -1183,13 +1184,19 @@ def record_guess(state, entries, a):
     if why := valid_answer(a.value, a.option):
         return {"error": why}
     key = label_key(a.label)
-    if key in state.get("issued", {}):
-        return {"error": f"Answered already in this run: use {state['issued'][key]!r}."}
+    given = state.get("issued", {}).get(key)
+    # an answer handed out this run without this field's options (`answer` asked without --option) that is not one of
+    # them can't be used here: the field gets a guess like any not_an_option one (2026-12-21)
+    stale = key in state.get("issued", {}) and a.option and given not in a.option
+    if key in state.get("issued", {}) and not stale:
+        return {"error": f"Answered already in this run: use {given!r}."}
     found = lookup(entries, a.label, a.option, a.page)
     if found["status"] == "answer":
         return {"error": f"It has a saved answer: use {found['value']!r}."}
     if found["status"] == "leave_blank":
         return {"error": "The user said to always leave this one blank."}
+    if stale:
+        del state["issued"][key]
     state.setdefault("guesses", {})[key] = {
         "label": a.label, "value": a.value, "why": a.why.strip(), "options": a.option, "page": a.page or state.get("page", ""),
         "essay": a.essay, "always_ask": found["status"] == "ask_every_time", "resolved": None}

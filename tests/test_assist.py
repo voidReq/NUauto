@@ -997,6 +997,16 @@ bank("guess", "Middle name", "J", "--why", "no info")
 bank("blank", "Middle name")
 bank("guess", "E-mail address*", "me@example.com", "--why", "the saved email")
 assert bank("alias", "E-mail address*", "email")["value"] == "me@example.com" and bank("guesses")["open"] == []
+# (2026-12-21) a saved answer handed out without the field's options ("Job Board"), then not among them once the agent
+# lists them: the field gets a guess (it was refused as "answered already"); one that is an option is still refused
+assert bank("answer", "City*")["value"] == "Boston"                                      # no options: handed out
+CITY = ("--option", "Cambridge", "--option", "Somerville")
+assert bank("answer", "City*", *CITY)["status"] == "not_an_option"
+assert bank("guess", "City*", "Cambridge", "--why", "saved Boston is not an option", *CITY)["status"] == "guess"
+assert "city" not in state()["issued"] and bank("guesses")["open"][0]["value"] == "Cambridge"
+bank("once", "City*", "Cambridge", *CITY)
+assert "Answered already" in bank("guess", "City*", "Somerville", "--why", "w", *CITY)["error"]
+assert bank("guesses")["open"] == []
 plain = assist.decide({**fresh(), "guesses": {}, "typed": {}}, B + "browser_click", {"ref": "e90"})[1]
 assert plain.startswith("NUAUTO: clicking 'Submit Application'") and "\n" not in plain
 assert "guess" in assist.BASH_COMMANDS and assist.check_bash(fresh(), " ".join(ANSWER_CMD) + " guesses") is None
