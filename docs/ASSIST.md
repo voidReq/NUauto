@@ -211,7 +211,8 @@ THE END, AND THE HOMELAB'S APPROVALS
   it, runs `submitted "<the page's words>"` (assist.report_submitted). Code checks a Submit I approved ran in this run
   (submit_ran: its PostToolUse), a snapshot came after it, the words are on that page (page.txt), weren't on the page
   before the Submit (page_before_submit.txt) and say it went through (CONFIRMED_RE, not NOT_CONFIRMED_RE). Then it is my
-  "it went through" (END_FILE with auto, by the assistant): the agent stops at once (continue: false), and end_main ends
+  "it went through" (END_FILE with auto, by the assistant): the agent stops at once (continue: false, from the guard's
+  PostToolUse on that Bash command: its matcher takes Bash as well as the browser, 2026-12-21 fix), and end_main ends
   the session (homelab: /exit in tmux as for a site left for the laptop; laptop: SIGTERM to the launcher's own Claude
   Code, CLAUDE_PID; it exits cleanly). The launcher marks the row as after my y (Applied, a NUworks job's NUworks side
   next; a Still owed row's company site done), says "Ended by itself" (Discord on the homelab, with the site's words).
