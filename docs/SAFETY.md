@@ -121,6 +121,7 @@ COMPANY-SITE AGENT (assist.py, prompts/ASSIST_PROMPT.md)
 - A button or link with no name but its text (`button [ref=e9]: Submit`, as Workday writes some) is checked by that text | assist.parse_refs | test_assist
 - Element names come only from the latest full snapshot; page-changing actions clear refs; unknown ref = deny | assist.update_after, assist.parse_refs, decide (browser_click) | test_assist
 - Unnamed fields take the label text above them, from the page | assist.parse_refs | test_assist
+- An element whose name has ": " in it (Playwright single-quotes its line: - 'option "A: B" [ref=e9]') is read like any other; it was skipped, so it could never be clicked (2026-12-21) | assist.unquote, parse_refs | test_assist
 - Password fields: only {{NEW_PASSWORD}} / {{PASSWORD}}, alone, into a field the latest snapshot names a password (never
   the agent's description), not with submit=true, never on an identity provider or Northeastern (accounts.never); the
   guard types the site's own password (updatedInput, "allow") and the agent never sees it | assist.password_check,

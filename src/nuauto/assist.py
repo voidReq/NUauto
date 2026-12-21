@@ -72,6 +72,9 @@ MAX_ANSWER = 300  # one line; enough for a "30 word limit" answer, not an essay 
 MAX_WHY = 200     # a guess's reason: a few words
 REF_LINE = re.compile(r'^(?P<indent>\s*)-\s+(?P<role>[a-z]+)(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?P<attrs>[^\n]*?)\[ref=(?P<ref>[^\]\s]+)\](?P<tail>[^\n]*)$')
 TEXT_LINE = re.compile(r'^(?P<indent>\s*)-\s+text:\s*(?P<text>.+)$')
+# Playwright writes an element whose name has ": " in it as a single-quoted YAML key, any ' inside doubled:
+# - 'option "Networking: Professional Group" [ref=e9]'  (2026-12-21: such options could not be clicked)
+QUOTED_LINE = re.compile(r"^(?P<lead>\s*-\s+)'(?P<key>(?:[^']|'')*)'(?P<rest>.*)$")
 LABEL_ROLES = {"paragraph", "generic", "text", "heading", "label", "strong", "emphasis", "legend"}
 FIELD_ROLES = {"textbox", "combobox", "searchbox", "spinbutton"}
 CLICK_ROLES = {"button", "link", "menuitem", "tab", "option"}  # with no name, their visible text is what they say
@@ -249,10 +252,17 @@ def other_target(row, url_override=None):
     return check_link(intern.real_url(url) if intern.short(url) else url)
 
 
+def unquote(line):
+    """A snapshot line as it reads without YAML's quotes (QUOTED_LINE); any other line as it is."""
+    m = QUOTED_LINE.match(line)
+    return m.group("lead") + m.group("key").replace("''", "'") + m.group("rest") if m else line
+
+
 def parse_refs(text):
     """{ref: {"role", "name"}} from a Playwright MCP snapshot. A field with no accessible name gets the text
     of the label-like line right above it at the same depth (e.g. a question paragraph, then its textbox):
     read from the page, never from the agent."""
+    text = "\n".join(unquote(line) for line in text.splitlines())
     out, above = {}, {}  # above: indent -> text of the latest label-like sibling line
     captcha_at = None  # indent of the captcha frame (or box) we are inside, if any: everything deeper is the captcha's
     for line in text.splitlines():

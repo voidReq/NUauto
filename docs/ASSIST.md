@@ -72,7 +72,8 @@ times out (60 s; the homelab waits longer for my tap) blocks (hooks' "onFailure"
   application, Apply, Apply now, Finish, Complete application, Confirm...), Enter (browser_press_key), and type with
   submit=true. Element names come from the latest full snapshot only (assist.parse_refs; refs cleared by anything that
   changes the page), never from the agent's description; a nameless button is checked by its visible text (`button:
-  Submit`, Workday). An unknown ref is refused: snapshot again. Every such question also lists, from code
+  Submit`, Workday); a name with ": " in it, a line Playwright single-quotes, is read too (assist.unquote, 2026-12-21).
+  An unknown ref is refused: snapshot again. Every such question also lists, from code
   (assist.review_lines): the guesses I haven't answered, the ones I changed, how many I confirmed, values typed with no
   saved answer or guess behind them (the guard's own record, assist.record_typed), the cover letter's name and size, and
   "counts toward your weekly limit" on a NUworks row.
