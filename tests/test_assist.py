@@ -4,6 +4,7 @@ No browser, no Claude, no sheet. answers.json and the run folder are temp files.
 """
 import io
 import json
+import re
 import os
 import sys
 import tempfile
@@ -843,6 +844,9 @@ for kind in ("PreToolUse", "PostToolUse"):
     h = settings["hooks"][kind][0]["hooks"][0]
     assert h["onFailure"] == "block" and h["timeout"] == 60 and h["command"].endswith(" hook " + ("pre" if kind == "PreToolUse" else "post"))
 assert settings["hooks"]["PreToolUse"][0]["matcher"].endswith("|WebSearch|WebFetch")
+# the post hook sees the bank's Bash too: `submitted` ends the session from it (end_after_submit)
+assert all(re.fullmatch(settings["hooks"]["PostToolUse"][0]["matcher"], t_) for t_ in ("Bash", "mcp__browser__browser_click"))
+assert not re.fullmatch(settings["hooks"]["PostToolUse"][0]["matcher"], "Read")
 for kind, arg in (("Stop", "stop"), ("Notification", "notification"), ("UserPromptSubmit", "clear")):  # "needs you"
     h = settings["hooks"][kind][0]["hooks"][0]
     assert h["command"].endswith(" attention " + arg) and h["timeout"] == 10 and "onFailure" not in h, (kind, h)

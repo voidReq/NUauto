@@ -1316,9 +1316,10 @@ def hook(kind):
         with open(os.path.join(d, "last_response.json"), "w") as f:  # for debugging the guard (local log folder)
             json.dump(response, f)
         text = "\n".join(strings(response))
-        submit_ran(d, state, tool, inp)  # (before this reply's page is kept: the page after the Submit is a newer one)
-        update_after(state, tool, text)
-        keep_page(d, state, text)
+        if tool != "Bash":  # (a bank command's output is never the page)
+            submit_ran(d, state, tool, inp)  # (before this reply's page is kept: the page after the Submit is a newer one)
+            update_after(state, tool, text)
+            keep_page(d, state, text)
         clear_attention(d)
         out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": response,
                                       "updatedMCPToolOutput": response}} if changed else {}
@@ -2080,7 +2081,8 @@ def session(d, answer_cmd, read_roots, profile, prompt, where, display=None):
                           "timeout": 10}]
     settings = {"hooks": {
         "PreToolUse": [{"matcher": f"mcp__{SERVER}__.*|Bash|Read|Glob|Grep|WebSearch|WebFetch", "hooks": guard("pre")}],
-        "PostToolUse": [{"matcher": f"mcp__{SERVER}__.*", "hooks": guard("post")}],
+        # (Bash too: the bank command `submitted` ends the session from its own PostToolUse, end_after_submit)
+        "PostToolUse": [{"matcher": f"mcp__{SERVER}__.*|Bash", "hooks": guard("post")}],
         "Stop": [{"hooks": note("stop")}], "Notification": [{"hooks": note("notification")}],
         "UserPromptSubmit": [{"hooks": note("clear")}]}}
     for name, obj in (("mcp.json", mcp), ("settings.json", settings)):
