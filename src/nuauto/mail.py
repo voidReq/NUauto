@@ -257,8 +257,10 @@ def login():
     browser. Lasts 7 days while the Google Cloud app is in Testing mode."""
     from google_auth_oauthlib.flow import InstalledAppFlow
     from google.auth.transport.requests import AuthorizedSession
+    from nuauto import window
     want = (accounts.account_email() or "").lower()
     print(f"Log in as {want} (the job-site accounts' email)." if want else "Log in with the Gmail the job sites email.")
+    window.quiet_webbrowser()
     flow = InstalledAppFlow.from_client_secrets_file(config.find_client_json(), SCOPES)
     creds = flow.run_local_server(port=0, open_browser=True, **({"login_hint": want} if want else {}))  # Google picks it
     got = account(AuthorizedSession(creds))

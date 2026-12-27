@@ -253,6 +253,9 @@ def client(interactive=True):
         config.lock_token()
         return gspread.Client(auth=Credentials.from_authorized_user_file(config.TOKEN_PATH), http_client=HTTPClient)
     fresh = not os.path.exists(config.TOKEN_PATH)  # gspread will open the browser for a Google login
+    if fresh:
+        from nuauto import window
+        window.quiet_webbrowser()
     gc = gspread.oauth(
         scopes=config.WRITE_SCOPES,
         credentials_filename=config.find_client_json(),

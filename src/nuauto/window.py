@@ -97,6 +97,25 @@ def open_browser(url, browser_tab=False):
             webbrowser.open(url)
 
 
+class _Quiet(webbrowser.BaseBrowser):
+    """xdg-open with its output thrown away and none of the app's own settings."""
+
+    def open(self, url, new=0, autoraise=True):
+        try:
+            subprocess.Popen(["xdg-open", url], env=system_env(), start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return False
+        return True
+
+
+def quiet_webbrowser():
+    """Google's login code opens the browser with Python's webbrowser, which hands it this process's output: a browser
+    started that way fills the login's log with its own lines. Linux only; your own $BROWSER is left alone."""
+    if sys.platform.startswith("linux") and not os.environ.get("BROWSER") and shutil.which("xdg-open"):
+        webbrowser.register("nuauto-quiet", None, _Quiet(), preferred=True)
+
+
 def open_gtk(url, on_last_close):
     """One more GTK window (its own process); on_last_close runs when no GTK window is left."""
     proc = subprocess.Popen([system_python(), GTK_HELPER, url, ICON], env=system_env(), start_new_session=True,
