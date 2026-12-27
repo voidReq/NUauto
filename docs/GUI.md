@@ -275,6 +275,7 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  30), week start, the resume NUauto picks (resume label), a link to your sheet (another sheet: Setup); Your
                  files (the resume and the transcript: YOUR FILES).
                  Assistant: the company-site assistant: email for job-site accounts, effort (low / medium / high),
+                 your instructions for every session (assist_instructions; docs/ASSIST.md),
                  assistants at once (1-3, on each computer; no homelab needed), the folders it may read, writeups
                  (assist_writeups: the first place it looks for essays), its job-site logins (how many; with Bitwarden off,
                  Export for Bitwarden: the import file in ~/Downloads, mode 600). Password manager (optional; local_config
@@ -590,7 +591,7 @@ API (JSON; all need the cookie; POSTs need X-NUauto: 1)
   GET  /api/answers?bank=    entries + version (bank other: answers_other.json; bank long: {"long": [...], "words"}, read-only); POST /api/answers {"bank", "entries",
                              "version"}. answers.json entries carry nuworks_only; leave_blank is kept while empty
   GET  /api/settings         settings (no secrets; logins: {sites, new}, never a password); POST /api/settings {"resume_label", "week_start", "max_per_week", "accounts_email",
-                             "assist_effort", "assist_read_paths", "assist_writeups", "assist_slots" (1-3), "assist_discord" (bool), "transcript_path",
+                             "assist_effort", "assist_instructions" (text), "assist_read_paths", "assist_writeups", "assist_slots" (1-3), "assist_discord" (bool), "transcript_path",
                              "internships" ({"on", "term", "threshold", "lists"}), "web_base_url", "password_manager" ("" |
                              "bitwarden"), "bitwarden_import" [words], and with a homelab "remote_app", "remote_assist",
                              "remote_auto" (true / false, or {"nuworks": bool, "other": bool}: a tab left out stays as it

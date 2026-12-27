@@ -242,6 +242,12 @@ try:
     s1 = post("/api/settings", {"accounts_email": " demo.student@example.com ", "assist_effort": "medium",
                                 "assist_read_paths": ["/tmp/notes", " "]})["settings"]
     assert (s1["accounts_email"], s1["assist_effort"], s1["assist_read_paths"]) == ("demo.student@example.com", "medium", ["/tmp/notes"]), s1
+    # your instructions for every assistant session: text, kept as written, not too long
+    for bad in (["x"], None, 5, "x" * 3001):
+        post("/api/settings", {"assist_instructions": bad}, expect=409)
+    told = post("/api/settings", {"assist_instructions": " Never list my club as job experience.\r\nUse metric units. \n"})["settings"]
+    assert told["assist_instructions"] == "Never list my club as job experience.\nUse metric units.", told
+    assert post("/api/settings", {"assist_instructions": ""})["settings"]["assist_instructions"] == ""
     # the transcript the assistant may upload: a PDF that exists, or empty
     post("/api/settings", {"transcript_path": "/nowhere/transcript.pdf"}, expect=409)
     tpdf = os.path.join(STATE, "transcript.pdf")

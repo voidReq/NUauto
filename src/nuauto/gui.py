@@ -2391,7 +2391,7 @@ def log_file(path):
 
 PUBLIC_SETTINGS = ["sheet_id", "resume_path", "week_start", "max_per_week", "assist_read_paths", "server_hostname", "server_ssh",
                    "server_dir", "web_base_url", "web_listen_host", "tos_ack", "accounts_email", "assist_effort",
-                   "transcript_path", "assist_writeups", "deploy_from_git", "deploy_repo"]
+                   "transcript_path", "assist_writeups", "assist_instructions", "deploy_from_git", "deploy_repo"]
 LIST_SETTINGS = ("assist_read_paths", "assist_writeups")  # (empty: [] rather than "")
 EFFORTS = ("low", "medium", "high")  # the assistant's effort choices on the Settings screen (assist.effort)
 
@@ -2604,6 +2604,15 @@ def settings_put(body):
         if body["assist_effort"] not in EFFORTS:
             raise Refused(f"The assistant's effort is one of {', '.join(EFFORTS)}.")
         updates["assist_effort"] = body["assist_effort"]
+    if "assist_instructions" in body:  # what every assistant session is told (assist.instructions)
+        from nuauto import assist
+        text = body["assist_instructions"]
+        if not isinstance(text, str):
+            raise Refused("Your instructions are text.")
+        text = text.replace("\r\n", "\n").strip()
+        if len(text) > assist.MAX_INSTRUCTIONS:
+            raise Refused(f"Your instructions are too long ({len(text)} characters; at most {assist.MAX_INSTRUCTIONS}).")
+        updates["assist_instructions"] = text
     if "password_manager" in body:
         if body["password_manager"] not in ("", "bitwarden"):
             raise Refused("The password manager is Bitwarden, or none.")
@@ -2663,7 +2672,8 @@ def settings_put(body):
         from nuauto import intern
         importlib.reload(intern)
     # what the homelab runs by itself (its page, its assistant, the co-op and internship updates, the Mark-done page): sent now
-    homelab_keys = remote_keys | ({"internships", "coop_updates", "web_base_url", "assist_slots", "assist_discord"} & set(updates))
+    homelab_keys = remote_keys | ({"internships", "coop_updates", "web_base_url", "assist_slots", "assist_discord",
+                                   "assist_instructions"} & set(updates))
     if homelab_keys:
         remote_changed(old_remote, restart="web_base_url" in updates and updates["web_base_url"] != old.get("web_base_url", ""))
     APP.run_now(["quick", "bitwarden"] if {"password_manager"} & set(updates) else ["quick"])

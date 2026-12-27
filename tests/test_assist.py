@@ -16,7 +16,7 @@ config.ANSWERS_PATH = os.path.join(tmp, "answers.json")
 config.OTHER_ANSWERS_PATH = os.path.join(tmp, "answers_other.json")  # never the real banks
 config.LOCAL_DIR = os.path.join(tmp, "local")  # the session locks (slots, sites, rows) and the bank's lock: never the real local/
 config.REMOTE_ASSIST, config.IS_SERVER = False, False  # your own settings (a homelab, remote_assist) never leak in
-config.LOCAL = {k: v for k, v in config.LOCAL.items() if k not in ("assist_discord", "assist_effort")}  # nor these two
+config.LOCAL = {k: v for k, v in config.LOCAL.items() if k not in ("assist_discord", "assist_effort", "assist_instructions")}  # nor these
 config.LOCAL_CONFIG_PATH = os.path.join(tmp, "local_config.json")  # (assist.session and daily.assistant_discord_on read them)
 
 from nuauto import answers  # noqa: E402
@@ -1023,6 +1023,41 @@ assert "/run/upload/transcript.pdf" in ctx_t
 assert "writeups" not in assist.context_text("row 3", type("R", (), {"company": "A", "title": "I"})(), "https://x/1",
                                              False, RESUME, [tmp], ANSWER_CMD).split("Resume and notes")[1].split("\n")[1]
 rules = assist.rules_text(ANSWER_CMD)
+# your standing instructions (Settings > Assistant): in every session's context, on both kinds of row; none: not a word
+assert "standing instructions" not in ctx and assist.instructions() == ""
+was_local = config.LOCAL
+config.LOCAL = {**was_local, "assist_instructions": "  Never list Acme Club as job experience.\nUse metric units. "}
+ctx_i = assist.context_text("row 3", type("R", (), {"company": "Acme", "title": "Intern"})(), "https://x/1", True, RESUME,
+                            [tmp], ANSWER_CMD)
+assert "<<<\nNever list Acme Club as job experience.\nUse metric units.\n>>>" in ctx_i and "Resume file" in ctx_i
+for odd in (None, 5, ["x"], "  "):
+    config.LOCAL = {**was_local, "assist_instructions": odd}
+    assert assist.instructions() == "", odd
+config.LOCAL = {**was_local, "assist_instructions": "x" * 9999}
+assert len(assist.instructions()) == assist.MAX_INSTRUCTIONS
+# a saved answer that goes against them takes a guess with --instructed: only while there are instructions, never over an
+# answer you gave this run or a leave-blank one; the saved answer stays, and you confirm the guess like any other
+config.LOCAL = was_local
+bank("save", "Employer now*", "Acme Club")
+answered = json.load(open(config.ANSWERS_PATH))
+s_ = state()
+s_["issued"].pop("employer now", None)
+json.dump(s_, open(os.path.join(os.environ[assist.STATE_ENV], "state.json"), "w"))
+assert bank("answer", "Employer now*")["value"] == "Acme Club"
+INSTRUCTED = ("guess", "Employer now*", "Self-employed", "--why", "your instructions", "--instructed")
+assert "no standing instructions" in bank(*INSTRUCTED)["error"]
+config.LOCAL = {**was_local, "assist_instructions": "Never list Acme Club as job experience."}
+assert "Answered already" in bank(*INSTRUCTED[:-1])["error"]                              # without the flag: as before
+assert bank(*INSTRUCTED)["status"] == "guess" and "employer now" not in state()["issued"]
+assert [g["value"] for g in bank("guesses")["open"]] == ["Self-employed"]
+assert "error" in bank("save", "Employer now*", "Self-employed")                          # never over the saved one
+bank("once", "Employer now*", "Self-employed")
+assert bank("guesses")["open"] == [] and json.load(open(config.ANSWERS_PATH)) == answered
+assert "Answered already" in bank(*INSTRUCTED)["error"]                                   # you answered it this run
+bank("blank", "Middle club")
+assert "error" in bank("guess", "Middle club", "x", "--why", "w", "--instructed")
+config.LOCAL = was_local
+assert "THE USER'S INSTRUCTIONS (when THIS RUN" in rules
 assert "THE END LIST" in rules and f"{' '.join(ANSWER_CMD)} guesses" in rules and "ANSWER " not in rules
 
 # "needs you" (2026-10-11): Claude Code's Stop hook (its turn ended: it waits for your reply) and its permission
