@@ -365,7 +365,11 @@ try:
     assert ok == {"label": "All OK, submit", "go": f"allok/{slot}/{skey}", "icon": "\u221a"}, ok
     ao = screen(ok["go"])
     assert ao["title"].startswith("All OK, submit?") and "submits without asking you again" in ao["text"], ao
-    assert ao["hold"] == {"label": "all OK, submit", "act": {"do": "session", "op": "all_ok", "slot": int(slot), "key": skey}}
+    # what it typed with no answer behind it is on that screen too, so the hold covers it (2026-12-27)
+    assert "Also typed, not from your answers or its guesses:" in ao["text"] and "- Year = 2029" in ao["text"], ao["text"]
+    fp_ = ao["hold"]["act"].get("typed")
+    assert fp_ and ao["hold"] == {"label": "all OK, submit", "act": {"do": "session", "op": "all_ok", "slot": int(slot),
+                                                                     "key": skey, "typed": fp_}}
     assert ao["text"].rstrip().endswith("hold the ring 1 s, then let go.") and ao["actions"] == [{"label": "Back", "local": "back"}]
     assert "hold" in act(ao["hold"]["act"], expect=409)["error"]          # a tap's act (no hold): refused
     assert act({**ao["hold"]["act"], "held": True}) == {"toast": "The demo has no assistant to type into: on your homelab, "

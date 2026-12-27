@@ -1824,6 +1824,24 @@ try:
     # answered guesses, typed values with answers behind them: through
     r_ = armed(guesses={"city": {**OPEN_GUESS["city"], "resolved": "confirmed", "final": "Boston"}}, typed={"City*": "Boston"})
     assert guard(r_, B + "browser_click", SUBMIT)[2] == 0 and "All OK, submit)" in log_of(r_)
+    # typed with no answer behind it, but listed beside the button you tapped (2026-12-27): through; a tap from a screen
+    # that showed another list, or something typed after it: asked
+    r_ = new_run(typed={"Year": "2029"})
+    shows = assist.all_ok_shows(r_)
+    assert shows == {"items": [["Year", "2029"]], "fp": assist.typed_print(st_of(r_))}, shows
+    assist.arm_all_ok(r_, "Phone", shows["fp"])
+    assert guard(r_, B + "browser_click", SUBMIT)[2] == 0 and "All OK, submit)" in log_of(r_)
+    for shown, change, needle in (("0" * 16, None, "your screen didn't list it"),
+                                  (shows["fp"], typed_after, "something was typed into the page after you tapped it")):
+        r_ = new_run(typed={"Year": "2029"})
+        assist.arm_all_ok(r_, "Phone", shown)
+        if change:
+            change(r_)
+        assert guard(r_, B + "browser_click", SUBMIT)[2] == 2 and needle in assist.read_json(os.path.join(r_, assist.APPROVAL))["why"]
+    # an open guess still asks, whatever the screen listed
+    r_ = new_run(typed={"Year": "2029"}, guesses=OPEN_GUESS)
+    assist.arm_all_ok(r_, "Phone", assist.all_ok_shows(r_)["fp"])
+    assert guard(r_, B + "browser_click", SUBMIT)[2] == 2
     # another page, or typing, after the tap withdraws it
     r_ = armed()
     assert guard(r_, B + "browser_navigate", {"url": "https://jobs.lever.co/acme/1"})[2] == 0
