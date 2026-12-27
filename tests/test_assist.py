@@ -844,7 +844,7 @@ for kind in ("PreToolUse", "PostToolUse"):
     h = settings["hooks"][kind][0]["hooks"][0]
     assert h["onFailure"] == "block" and h["timeout"] == 60 and h["command"].endswith(" hook " + ("pre" if kind == "PreToolUse" else "post"))
 assert settings["hooks"]["PreToolUse"][0]["matcher"].endswith("|WebSearch|WebFetch")
-# the post hook sees the bank's Bash too: `submitted` ends the session from it (end_after_submit)
+# the post hook sees the bank's Bash too: `submitted` / `closed` end the session from it (end_after_report)
 assert all(re.fullmatch(settings["hooks"]["PostToolUse"][0]["matcher"], t_) for t_ in ("Bash", "mcp__browser__browser_click"))
 assert not re.fullmatch(settings["hooks"]["PostToolUse"][0]["matcher"], "Read")
 for kind, arg in (("Stop", "stop"), ("Notification", "notification"), ("UserPromptSubmit", "clear")):  # "needs you"
@@ -1879,6 +1879,74 @@ try:
     os.remove(os.path.join(run, assist.CLAUDE_PID))
     assist.end_main()
     assert "the launcher's pid is missing" in log_of(run)
+
+    # ---- the posting has closed (2026-12-27): `closed "<the site's words>"` drops the job and ends the session
+    config.IS_SERVER = True
+    os.environ.pop(assist.STATE_ENV, None)
+    for words, own, yes in (
+            ("This job is no longer accepting applications.", False, True), ("This position has been filled.", False, True),
+            ("The job you are looking for is no longer open.", False, True), ("Applications are now closed", False, True),
+            ("Sorry, this position has expired", False, True), ("The application deadline has passed", False, True),
+            ("This job isn\u2019t available anymore", False, True), ("We are not accepting applications for this role", False, True),
+            ("This is no longer available", False, False), ("This is no longer available", True, True),   # names no job
+            ("The page you are looking for doesn't exist.", True, True),                                  # a missing page:
+            ("The page you are looking for doesn't exist.", False, False),                                # own link only
+            ("The job posting you're looking for might have been closed, or it has been removed.", True, True),
+            ("The job posting you're looking for might have been closed, or it has been removed.", False, False),
+            ("Applications will be closed on January 5", True, False), ("This job closes soon", True, False),
+            ("The posting stays up until the position has been filled", True, False),
+            ("Your application has been removed", True, False), ("The job site is temporarily not available", True, False),
+            ("This role is not open to visa sponsorship", True, False), ("This position is not available for remote work", True, False),
+            ("This job is not available in your country", True, False), ("Something went wrong", True, False)):
+        assert assist.says_closed(words, own) is yes, (words, own)
+    GONE = (f"### Page state\n- Page URL: https://{H}/careers/job/X_1\n- Page Snapshot:\n```yaml\n"
+            "- heading \"This job is no longer accepting applications\" [level=1] [ref=g1]\n- text: See other jobs\n```")
+    OPEN = GONE.replace("- text: See", "- button \"Apply now\" [ref=g2]\n- text: See")
+    SAID = "This job is no longer accepting applications"
+    ended_later.clear()
+
+    def closed_error(run_, words=SAID):
+        r_ = say(run_, "closed", words)
+        assert not has(run_, assist.DROP_FILE) and not st_of(run_).get("ending"), r_
+        return r_["error"]
+    r_ = new_run()
+    assert "latest snapshot" in closed_error(r_)                                  # no page seen yet
+    post_(r_, B + "browser_snapshot", {}, OPEN)
+    assert "still has 'Apply now'" in closed_error(r_)                            # its Apply button works: maybe open
+    post_(r_, B + "browser_snapshot", {}, GONE)
+    assert "8 to 300" in closed_error(r_, "closed") and "needs the page's words" in closed_error(r_, "")
+    assert "don't clearly say" in closed_error(r_, "See other jobs")
+    assert "latest snapshot" in closed_error(r_, "This position has been filled")
+    r2 = new_run(site=True)                                                       # Still owed: its NUworks application stands
+    post_(r2, B + "browser_snapshot", {}, GONE)
+    assert "already submitted on NUworks" in closed_error(r2)
+    r2 = new_run()                                                                # a Submit you approved ran: your answer
+    post_(r2, B + "browser_snapshot", {}, BEFORE)
+    assist.arm_all_ok(r2, "Phone")
+    assert guard(r2, B + "browser_click", SUBMIT)[2] == 0
+    post_(r2, B + "browser_click", SUBMIT, GONE)
+    assert "approved a Submit" in closed_error(r2) and ended_later == []
+    # a greyed-out Apply button is not a way in; recorded, the agent stops at once, nothing "waits for you"
+    post_(r_, B + "browser_snapshot", {}, OPEN.replace("now\" [ref", "now\" [disabled] [ref"))
+    assert say(r_, "closed", SAID)["status"] == "closed"
+    drop_ = assist.read_json(os.path.join(r_, assist.DROP_FILE))
+    assert (drop_["auto"], drop_["why"], drop_["said"], drop_["by"]) == (True, "closed", SAID, "the assistant"), drop_
+    assert "CLOSED: the site says" in log_of(r_) and assist.auto_end(r_) is None
+    out_ = json.loads(post_(r_, "Bash", {"command": " ".join(ANSWER_CMD) + " closed x"}, '{"status": "closed"}'))
+    assert out_["continue"] is False and "has closed" in out_["stopReason"] and ended_later == [r_], out_
+    assert say(r_, "closed", SAID)["status"] == "closed"                          # again: already recorded
+    os.environ[assist.STATE_ENV] = r_
+    attention("stop", {"last_assistant_message": "Done."})
+    assert not has(r_, assist.ATTENTION)
+    typed_.clear()
+    assist.end_main()
+    assert typed_ == [r_] and "CLOSED: /exit typed, the session ended" in log_of(r_), log_of(r_)[-400:]
+    # it counts only close to the session's end, and never after a Submit you approved; your own End: drop it is not one
+    assert assist.auto_drop(r_, time.time())["said"] == SAID and assist.auto_drop(r_, time.time() + assist.END_FRESH + 60) is None
+    assist.log(r_, "SUBMIT DONE: browser_click ran (you approved it)")
+    assert assist.auto_drop(r_, time.time()) is None
+    assist.write_private(os.path.join(r2, assist.DROP_FILE), {"by": "Phone", "why": "closed", "at": time.time()})
+    assert assist.auto_drop(r2) is None
 finally:
     (daily.discord, assist.WAIT, review.page_url, assist.end_later, assist.END_DELAY, review.end_session,
      review.terminal) = real_ok
