@@ -1598,23 +1598,26 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
         assert "warn" in page.get_attribute("[data-testid=health-bitwarden]", "class")  # demo: no bw
         assert eventually(lambda: get("/api/settings")["password_manager"]["check"]["fix"] == "bitwarden_install", "bw check")
         # the terminal commands: Install asks first; Add and Import show the command (demo opens nothing). Their buttons
-        # are greyed out here (no bw), so enable them to go through the real click handlers
+        # are greyed out here (no bw), so enable them to go through the real click handlers: enabled and clicked in one
+        # step (a mouse click after it got lost on slow Mac runners, 2026-12-27)
+        def press_greyed(testid):
+            page.eval_on_selector(f"[data-testid={testid}]", "(b) => { b.disabled = false; b.click(); }")
+            try:
+                page.wait_for_selector("[data-testid=terminal-command]")
+            except Exception as e:
+                raise AssertionError(f"{testid}: no command shown; the page: {page.inner_text('body')[-600:]!r}") from e
+            return page.inner_text("[data-testid=terminal-command]")
+
         page.click("[data-testid=pm-install]")
         page.click("[data-testid=confirm-yes]")
         page.wait_for_selector("[data-testid=terminal-command]")
         assert "npm install -g @bitwarden/cli" in page.inner_text("[data-testid=terminal-command]")
         page.click("[role=dialog] button:has-text('Close')")
-        page.eval_on_selector("[data-testid=pm-add]", "(b) => { b.disabled = false; }")
-        page.click("[data-testid=pm-add]")
-        page.wait_for_selector("[data-testid=terminal-command]")
-        cmd = page.inner_text("[data-testid=terminal-command]")
+        cmd = press_greyed("pm-add")
         assert "accounts export --bitwarden" in cmd and "bw unlock --raw" in cmd, cmd
         page.click("[role=dialog] button:has-text('Close')")
         page.fill("[data-testid=pm-only]", "myworkday, amazon.jobs, ")
-        page.eval_on_selector("[data-testid=pm-import]", "(b) => { b.disabled = false; }")
-        page.click("[data-testid=pm-import]")
-        page.wait_for_selector("[data-testid=terminal-command]")
-        cmd = page.inner_text("[data-testid=terminal-command]")
+        cmd = press_greyed("pm-import")
         assert "accounts import - --only myworkday" in cmd and "accounts import - --only amazon.jobs" in cmd, cmd
         page.click("[role=dialog] button:has-text('Close')")
         assert json.load(open(local_config))["bitwarden_import"] == ["myworkday", "amazon.jobs"]
