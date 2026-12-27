@@ -298,6 +298,8 @@ def status(s):
     if att == "finish":
         return "finish", "The session ended: did it go through?"
     if att == "answered":  # your Yes / No is typed in; the launcher is marking the sheet and closing the run
+        if s["attention"].get("closed"):  # (the agent's `closed`: the posting has closed)
+            return "answered", "The posting has closed: dropping it"
         if s["attention"].get("auto"):  # (the agent's `submitted`: the site confirmed your approved Submit)
             return "answered", "Submitted: the site confirmed it. Marking it Applied"
         return "answered", ("You said it went through: marking it Applied" if s["attention"].get("answer") == "y"
@@ -631,7 +633,8 @@ def view(s):
            "terminal": terminal(s), "tmux": s["state"].get("tmux") or "", "version": version(s), "approval": None,
            "browser": ({"url": s["view"]["url"], "password": s["view"].get("password") or ""}
                        if s["view"].get("url") else None),
-           "site": bool(s["state"].get("site")), "nuworks_side": nuworks_side_after(s)}
+           "site": bool(s["state"].get("site")), "nuworks_side": nuworks_side_after(s),
+           "typed": assist.all_ok_shows(s["run"]) if word == "waiting" else None}  # (listed with All OK, submit)
     if a:
         dec = read_answer(s) or {}
         mine = a.get("waiting") and dec.get("id") == a.get("id")  # answered; the guard has not picked it up yet
@@ -680,7 +683,7 @@ def act(s, body, by):
             if word != "waiting":
                 return {"message": "Not sent: it isn't waiting for your answer" +
                         (" (it asks to submit: approve or decline that)." if word == "approve" else ".")}
-            assist.arm_all_ok(s["run"], by)  # (first: its Submit click may come before type_into returns)
+            assist.arm_all_ok(s["run"], by, body.get("typed"))  # (first: its Submit click may come before type_into returns)
             try:
                 type_into(s, ALL_OK)
             except (ValueError, OSError, subprocess.TimeoutExpired):
@@ -839,7 +842,8 @@ DEMO_SESSIONS = [
      "message": "Everything is filled in. It is ready for your review on the last page (Review)."},
     {"company": "Beacon Systems", "job_title": "Hardware Test Intern", "where": "Other jobs row 15",
      "message": "Please confirm these guesses (reply with changes, or OK):\n1. Graduation date = May 2029 (resume)\n"
-                "2. Willing to relocate = Yes (no info)\n3. Essay \"Why Beacon?\" (draft, 120 words):\n   I have built ..."},
+                "2. Willing to relocate = Yes (no info)\n3. Essay \"Why Beacon?\" (draft, 120 words):\n   I have built ...",
+     "typed": {"Company": "Example Robotics Lab", "Year": "2029"}},
     {"company": "Cobalt Labs", "job_title": "Security Engineering Co-op", "where": "NUworks row", "finish": True},
 ]
 DEMO_RECORDS = {"Iris Security": {"auto": True},                                    # had a session: yours to start
@@ -865,6 +869,7 @@ def demo_setup():
         os.makedirs(d, mode=0o700, exist_ok=True)
         where = f"{'Other jobs row' if tab == 'other' else 'row'} {r.number}"
         assist.write_private(os.path.join(d, "state.json"), {"company": x["company"], "job_title": x["job_title"],
+                                                             "typed": x.get("typed") or {},
                                                              "where": where, "slot": n, "tmux": None, "tab": tab,
                                                              "row_url": r.url})
         if x.get("message"):

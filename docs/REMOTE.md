@@ -209,7 +209,8 @@ AN ASSISTANT'S SCREEN (#/assistant/<slot> in the homelab's app; review.view / ac
                     list's answer and the go-ahead to submit; never while it asks to Submit (typing would withdraw that
                     question) or works. Since 2026-12-18 (my request: "make those one thing") it is also the go-ahead
                     for its next Submit click (assist.arm_all_ok, take_all_ok: one click, that page, nothing typed since,
-                    every guess answered; else the guard asks as before), and once the site confirms, the agent ends
+                    every guess answered, what it typed on its own listed beside the button since 2026-12-27; else the
+                    guard asks as before), and once the site confirms, the agent ends
                     the session itself (`submitted`: docs/ASSIST.md, THE END): Applied, no End menu needed. One End menu (2026-11-06, my request: "one dropdown"), each with its
                     answer, so no question after (2026-11-12, my request): End: it went through (= Yes: Applied, and a
                     NUworks job's NUworks side then goes by itself; a Still owed row: its company site done), End: not
@@ -223,7 +224,8 @@ AN ASSISTANT'S SCREEN (#/assistant/<slot> in the homelab's app; review.view / ac
                     row becomes Failed through sheet.drop with the reason (like Drop in Apply), dropped.json
                     (assist.DROP_FILE) keeps the run from asking "Did it go through?", then /exit; back to the list.
                     Nothing ends if the row can't be dropped, nor after a Submit approved in that run
-                    (review.drop_and_end).
+                    (review.drop_and_end). When the site says the posting has closed, the agent does this itself
+                    (`closed`, 2026-12-27: docs/ASSIST.md, THE END).
   Ended             Did it go through? Yes / No / No: it wants free-response answers / No: do it on the laptop (typed into
                     the launcher's question; the free-response one tags the row first, then types n). One tap:
                     back to Apply > Assistants, and the screen says your answer until the run closes. A session you

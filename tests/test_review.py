@@ -588,7 +588,13 @@ try:
         assert "REVIEW PAGE all ok, submit (by Phone): its next Submit click goes through" in open(os.path.join(run, "actions.log")).read()
         # (2026-12-18) it is the go-ahead for its next Submit click too: armed first (assist.take_all_ok uses it, once)
         armed_ = assist.read_json(os.path.join(run, assist.ALL_OK_FILE))
-        assert armed_["by"] == "Phone" and armed_["until"] > time.time() + 600, armed_
+        assert armed_["by"] == "Phone" and armed_["until"] > time.time() + 600 and armed_["shown"] is False, armed_
+        os.remove(os.path.join(run, assist.ALL_OK_FILE))
+        # (2026-12-27) the screen lists what it typed with no answer behind it; the tap says which list it showed
+        shows = J(get("/api/assistant/1", cookie=KEY))["typed"]
+        assert shows == assist.all_ok_shows(run), shows
+        tap({"do": "all_ok", "typed": shows["fp"]})
+        assert assist.read_json(os.path.join(run, assist.ALL_OK_FILE))["shown"] is True
         os.remove(os.path.join(run, assist.ALL_OK_FILE))
         review.type_into = lambda sess, text: (_ for _ in ()).throw(ValueError("its terminal shows bash now"))
         r = tap({"do": "all_ok"})                                        # not typed in: no go-ahead left behind
@@ -1022,10 +1028,19 @@ try:
             page.keyboard.press("Escape")
             assert page.locator(".more .menu").count() == 0
             # All OK, submit (it waits for your answer): the end list's answer, typed in as the homelab's own words
+            # (with what it typed on its own listed there, so the tap covers it: 2026-12-27)
+            st_path = os.path.join(run, "state.json")
+            st_was = assist.read_json(st_path)
+            assist.write_private(st_path, {**st_was, "typed": {"Year": "2029"}})
+            page.reload()
+            page.wait_for_selector("[data-testid=as-typed]:has-text('Year = 2029')")
             page.click("[data-testid=as-all-ok]")
             page.wait_for_selector("[data-testid=toast]:has-text('Sent: all ok. It submits and ends by itself.')")
             assert typed_in_browser[-1] == (1, review.ALL_OK), typed_in_browser
             assert "REVIEW PAGE all ok, submit (by Test Browser)" in open(os.path.join(run, "actions.log")).read()
+            assert assist.read_json(os.path.join(run, assist.ALL_OK_FILE))["shown"] is True
+            os.remove(os.path.join(run, assist.ALL_OK_FILE))
+            assist.write_private(st_path, st_was)
             # a slot nobody runs in (or a session that just ended): back to Apply's Assistants tab, with a toast
             page.goto(f"{ORIGIN}/#/assistant/3")
             page.wait_for_selector("[data-testid=tab-assistants][aria-selected=true]")

@@ -201,9 +201,10 @@ THE HOMELAB (remote.py, review.py, link.py, screen.py, deploy.py, sync.py; gui.p
 - All OK, submit as the go-ahead for the Submit (2026-12-18, my request: "make it automatically make those one thing"):
   your tap (the page, or a hold on the glasses) writes a pass (all_ok.json, mode 600) with the page it is on and what is
   typed in it (typed_print); the guard lets one Submit button click through with it, for assist.ALL_OK_TTL (15 min),
-  only on that page, nothing typed since, every guess answered, nothing typed with no answer behind it; a key or Enter,
+  only on that page, nothing typed since, every guess answered, and values typed with no answer behind them only when the
+  screen you tapped on listed them (2026-12-27: all_ok_shows; the tap sends that list's fingerprint back); a key or Enter,
   anything else, or a second click: used up, and the guard asks as before (the question says why). Typing or another
-  page withdraws it. The agent can't write it (no Write tool; Bash only the answer bank) | assist.arm_all_ok,
+  page withdraws it. The agent can't write it (no Write tool; Bash only the answer bank) | assist.all_ok_shows, arm_all_ok,
   take_all_ok, pre_hook, withdraw; review.act (all_ok) | test_assist, test_review
 - The end after a Submit (2026-12-18, my request: "have agents end sessions automatically if it goes through"): only
   the agent's `submitted "<words>"`, and only when a Submit you approved has run in this run (its PostToolUse after the
@@ -212,8 +213,14 @@ THE HOMELAB (remote.py, review.py, link.py, screen.py, deploy.py, sync.py; gui.p
   (END_FILE, auto, by the assistant): the agent is stopped (continue: false) and the session ended (homelab: /exit in
   tmux; laptop: SIGTERM to the launcher's own Claude Code, only while that pid is still Claude Code). Anything less: the
   session stays, you end it as before. On the laptop the launcher reads only such an auto answer | assist.submit_may_run,
-  submit_ran, keep_page, report_submitted, end_after_submit, auto_end, end_main, stop_claude, start_claude, run_locked |
+  submit_ran, keep_page, report_submitted, end_after_report, auto_end, end_main, stop_claude, start_claude, run_locked |
   test_assist, test_remote
+- The end when the posting has closed (2026-12-27, my request): only the agent's `closed "<words>"`, and only when the words
+  are on its latest page and say this job is closed (a missing page: only on the row's own link), the page has no working
+  Apply button, no Submit you approved ran in this run, and it is not a Still owed row. The launcher then marks the row
+  Failed (Approved / Needs Human rows only, as any drop), the site's words in its Notes; nothing is sent anywhere. Anything
+  less: the session stays | assist.report_closed, says_closed, apply_button, auto_drop, drop_closed, sheet.drop |
+  test_assist, test_remote, test_sheet
 - NUauto's page on the homelab (gui.serve_remote inside nuauto-web; "remote_app" or "remote_assist"): web_listen_host only
   (the Tailscale IP, port 8766, not the tunnel's; refused when unset or every address), paired devices only (one-time
   pairing link, 10 min; a random key in an HttpOnly SameSite=Strict cookie, only its hash kept), its own Host, every POST

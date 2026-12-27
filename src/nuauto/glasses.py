@@ -885,8 +885,11 @@ def all_ok(slot, key):
         return {"title": title, "kind": "text", "text": "It isn't waiting for your answer now (it moved on).",
                 "actions": [back], "poll": 4}
     gap = f"\n{RULE}\n" if _UNICODE.get() else "\n\n"
-    text = glyphs(f"{v.get('message') or '(its message is not readable here: see your phone)'}{gap}All OK: every guess as "
-                  "it is. It then submits without asking you again (only if something changed first), ends the session "
+    typed = v.get("typed") or {}
+    listed = "\n".join(f"- {name} = {value}" for name, value in typed.get("items") or [])  # (so the hold covers them too)
+    listed = f"{gap}Also typed, not from your answers or its guesses:\n{listed}" if listed else ""
+    text = glyphs(f"{v.get('message') or '(its message is not readable here: see your phone)'}{listed}{gap}All OK: every "
+                  f"{'value here' if listed else 'guess'} as it is. It then submits without asking you again (only if something changed first), ends the session "
                   "and marks the row.")
     if size(text) > TEXT_LONG - 120:
         return {"title": title, "kind": "text", "text": "Its list is too long for the glasses to show whole. All OK, "
@@ -895,7 +898,8 @@ def all_ok(slot, key):
     text += ("\n\nRead to here? To submit: hold the ring 1 s, then let go." if long_ else
              "\n\nTo submit: hold the ring 1 s, then let go.")
     return {"title": title, "kind": "text", "text": text, "read_to_end": long_,
-            "hold": {"label": "all OK, submit", "act": {"do": "session", "op": "all_ok", "slot": int(slot), "key": key}},
+            "hold": {"label": "all OK, submit", "act": {"do": "session", "op": "all_ok", "slot": int(slot), "key": key,
+                                                         "typed": typed.get("fp")}},
             "actions": [back], "poll": 4}
 
 
@@ -1106,6 +1110,7 @@ def session_act(body):
         word = review.status(s)[0] if s else None
         if s and word != "waiting":
             raise gui.Refused(NOT_NOW.get(word, "Not sent: it isn't waiting for your answer now."))
+        post["typed"] = body.get("typed")  # (which list the hold's screen showed: assist.arm_all_ok)
     r = gui.assistant_post(post)
     message = str(r.get("message") or "")
     if op == "all_ok":  # (back on the session's screen: its next read shows it at work, then the session ending)
