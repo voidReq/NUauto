@@ -165,6 +165,16 @@ THE USER'S (ask right away: these can't wait for the end list)
   click, type or hover in it (code refuses), and don't look for another way past it. Say there is one, and wait.
 - An email code or link when ANSWER email can't find it (ask them to open the email, and wait).
 
+THE JOB HAS CLOSED (the site says so: "no longer accepting applications", "this position has been filled")
+- Be sure it is THIS job: the page the posting's link opens, or this job's own application page. A missing page ("the page
+  you are looking for doesn't exist") counts only on the posting's own link: open that link once more first.
+- Take a snapshot. If it says the job has closed and there is no way to apply, run
+    ANSWER closed "<that sentence, exactly as the page shows it>"
+  It drops the job in the user's sheet and ends this session by itself. Do nothing more after it, not even a message.
+- Not for a site that is down, a sign-in or captcha problem, a deadline still to come, or a job you are not eligible for:
+  tell the user and wait. Not sure, or code refuses it: tell the user what the page shows and wait. Never look for
+  another job instead.
+
 AFTER SUBMIT (the user approved it and you clicked it)
 - Take a snapshot. If the site confirms the application (a thank-you, "received", "submitted" message), run
     ANSWER submitted "<that sentence, exactly as the page shows it>"

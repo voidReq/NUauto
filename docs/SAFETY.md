@@ -212,8 +212,14 @@ THE HOMELAB (remote.py, review.py, link.py, screen.py, deploy.py, sync.py; gui.p
   (END_FILE, auto, by the assistant): the agent is stopped (continue: false) and the session ended (homelab: /exit in
   tmux; laptop: SIGTERM to the launcher's own Claude Code, only while that pid is still Claude Code). Anything less: the
   session stays, you end it as before. On the laptop the launcher reads only such an auto answer | assist.submit_may_run,
-  submit_ran, keep_page, report_submitted, end_after_submit, auto_end, end_main, stop_claude, start_claude, run_locked |
+  submit_ran, keep_page, report_submitted, end_after_report, auto_end, end_main, stop_claude, start_claude, run_locked |
   test_assist, test_remote
+- The end when the posting has closed (2026-12-27, my request): only the agent's `closed "<words>"`, and only when the words
+  are on its latest page and say this job is closed (a missing page: only on the row's own link), the page has no working
+  Apply button, no Submit you approved ran in this run, and it is not a Still owed row. The launcher then marks the row
+  Failed (Approved / Needs Human rows only, as any drop), the site's words in its Notes; nothing is sent anywhere. Anything
+  less: the session stays | assist.report_closed, says_closed, apply_button, auto_drop, drop_closed, sheet.drop |
+  test_assist, test_remote, test_sheet
 - NUauto's page on the homelab (gui.serve_remote inside nuauto-web; "remote_app" or "remote_assist"): web_listen_host only
   (the Tailscale IP, port 8766, not the tunnel's; refused when unset or every address), paired devices only (one-time
   pairing link, 10 min; a random key in an HttpOnly SameSite=Strict cookie, only its hash kept), its own Host, every POST

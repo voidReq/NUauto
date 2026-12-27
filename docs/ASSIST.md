@@ -115,7 +115,7 @@ YOUR INSTRUCTIONS (2026-12-27, my request)
 GUESS, THEN ASK ONCE (2026-10-11, my call: "fill the questions with their best guess and then navigate to the end,
 asking all their questions at once")
 - Answer bank commands (the agent's only Bash; assist.BASH_COMMANDS): answer, guess, guesses, save, once, confirm,
-  alias, blank, letter, email, wait, link-login, past. Answers are one line (300 characters); with options, exactly one of
+  alias, blank, letter, email, wait, link-login, past, submitted, closed. Answers are one line (300 characters); with options, exactly one of
   them. Each command holds local/answers.lock (no answer lost between sessions).
 - A field the bank can't answer gets the agent's best guess (from my resume, notes, writeups, the posting, my saved
   answers), recorded with `guess` and a reason (200 characters). Never over a saved answer, one I gave this run, or a
@@ -227,6 +227,15 @@ THE END, AND THE HOMELAB'S APPROVALS
   Code, CLAUDE_PID; it exits cleanly). The launcher marks the row as after my y (Applied, a NUworks job's NUworks side
   next; a Still owed row's company site done), says "Ended by itself" (Discord on the homelab, with the site's words).
   An error, no clear confirmation, or a refused `submitted`: the session stays, I end it as before.
+- It ends by itself when the posting has closed (2026-12-27, my request: "end a session and drop a job once a position has
+  closed"), on both machines: the agent runs `closed "<the page's words>"` (assist.report_closed). Code checks the words
+  are on its latest page (page.txt) and say the job is closed (assist.says_closed: CLOSED_RE naming the job; a missing
+  page, GONE_RE, only on the row's own link; never "will close", "if", a site that is down), the page has no working Apply
+  button (apply_button), and no Submit I approved ran in this run. Then DROP_FILE (auto), the agent stops and the
+  session ends as after `submitted`, and the launcher drops the row (drop_closed -> sheet.drop: Failed, "the posting has
+  closed" and the site's words in its Notes); Discord says so on the homelab. No question to me before it: a wrong one is
+  undone by setting the row's Status back in the sheet. A Still owed row is never dropped by it (its NUworks application
+  stands): the agent tells me. Refused, or /exit that didn't take (END_FRESH): I end it as before.
 - Homelab: a Submit-type action has no terminal to ask in. The guard puts it on NUauto's page (a screenshot, and
   Discord), and waits up to 9 minutes for my tap. Decline or no answer blocks it. A late Approve is a pass for that
   one action, on that page, with the same typed values, for 10 minutes. Anything typed meanwhile, or another page, voids

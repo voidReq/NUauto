@@ -640,11 +640,11 @@ DROP_REASONS = {"closed": "the posting has closed", "duplicate": "a duplicate of
 WITHDRAWN_FROM = ("Applied", "Interview", "Interview 2")  # sent rows a withdrawn application is dropped from
 
 
-def drop(ws, row_number, url, why="other"):
+def drop(ws, row_number, url, why="other", said=""):
     """You won't apply to this one (closed, a duplicate, a bad location...): Failed, Notes "Dropped <date>: <reason>."
     in front. It leaves every queue (they take Approved and Needs Human rows only) and stays as your record, so Review
     never offers the job again. Only an Approved or Needs Human row still holding this job, never one whose Submit
-    click is unresolved. why: a DROP_REASONS key.
+    click is unresolved. why: a DROP_REASONS key. said: the site's own words for it (the assistant's `closed`), kept too.
     why "withdrawn" (my call, 2026-11-04: "i applied ... then withdrew"): only an Applied or Interview (2) row, the
     application you withdrew. It becomes Failed like any drop, so it stops counting toward the weekly cap and the total
     (they count sent rows only); its date stays as the record of when it went out."""
@@ -658,7 +658,8 @@ def drop(ws, row_number, url, why="other"):
                          + (" (one you withdrew: Drop > I withdrew it)." if current.status in WITHDRAWN_FROM else "."))
     if current.notes.startswith(SUBMIT_MARK):
         raise SheetError(f"Row {row_number}'s Submit click is still unresolved: check the site first.")
-    text = f"{DROP_MARK} {date.today():%Y-%m-%d}: {DROP_REASONS.get(why, DROP_REASONS['other'])}. {current.notes}"
+    text = f"{DROP_MARK} {date.today():%Y-%m-%d}: {DROP_REASONS.get(why, DROP_REASONS['other'])}" + \
+        (f' (the site: "{said[:150]}")' if said else "") + f". {current.notes}"
     ws.update(range_name=f"D{row_number}:F{row_number}", values=[["Failed", text.strip(), current.date]],
               value_input_option="RAW")
 

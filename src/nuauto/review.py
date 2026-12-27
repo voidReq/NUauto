@@ -298,6 +298,8 @@ def status(s):
     if att == "finish":
         return "finish", "The session ended: did it go through?"
     if att == "answered":  # your Yes / No is typed in; the launcher is marking the sheet and closing the run
+        if s["attention"].get("closed"):  # (the agent's `closed`: the posting has closed)
+            return "answered", "The posting has closed: dropping it"
         if s["attention"].get("auto"):  # (the agent's `submitted`: the site confirmed your approved Submit)
             return "answered", "Submitted: the site confirmed it. Marking it Applied"
         return "answered", ("You said it went through: marking it Applied" if s["attention"].get("answer") == "y"
