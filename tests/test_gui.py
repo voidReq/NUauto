@@ -310,9 +310,10 @@ try:
     assert (pm1["on"], pm1["waiting"], pm1["own"]) == (True, 1, 1) and FAKE_PW not in json.dumps(get("/api/settings")), pm1
     assert pm1["check"]["id"] == "bitwarden"
     os.remove(os.path.join(STATE, "local", "accounts.json"))
+    from nuauto.gui import BITWARDEN_UNLOCK  # what it does: test_health
     r = post("/api/action", {"kind": "bitwarden_add", "args": {}})
     assert r["opened"] is False and r["demo"] and "accounts export --bitwarden" in r["command"], r
-    assert r["command"].startswith('BW_SESSION="$(bw unlock --raw)" && export BW_SESSION && '), r["command"]
+    assert r["command"].startswith(BITWARDEN_UNLOCK), r["command"]
     assert "--session" not in r["command"] and FAKE_PW not in r["command"]
     r = post("/api/action", {"kind": "bitwarden_login", "args": {}})
     assert r["demo"] and r["command"] == "bw login", r
@@ -328,7 +329,7 @@ try:
     r = post("/api/action", {"kind": "bitwarden_import", "args": {"only": [" myworkday ", "amazon.jobs"]}})
     assert r["opened"] is False and r["demo"], r
     exe = re.search(r"\| (\S+) accounts import - --only myworkday", r["command"]).group(1)  # this install's nuauto command
-    assert r["command"] == ('BW_SESSION="$(bw unlock --raw)" && export BW_SESSION && bw sync && '
+    assert r["command"] == (BITWARDEN_UNLOCK + "bw sync && "
                             f"bw list items --search myworkday | {exe} accounts import - --only myworkday && "
                             f"bw list items --search amazon.jobs | {exe} accounts import - --only amazon.jobs"), r["command"]
     assert json.load(open(local_config))["bitwarden_import"] == ["myworkday", "amazon.jobs"]

@@ -8,7 +8,7 @@ import os
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 os.environ["NUAUTO_STATE_DIR"] = tempfile.mkdtemp(prefix="nuauto-test-health-")  # never the real local/ (its limits, its accounts)
 
@@ -179,20 +179,31 @@ bw_dir = os.path.join(tmp, "fakebin")
 os.makedirs(bw_dir)
 FAKE_BW = """#!{py}
 import sys
-assert sys.argv[1:] == ["status", "--nointeraction"], sys.argv
+open({log!r}, "a").write(sys.argv[1] + "\\n")
+assert sys.argv[1:] in (["status", "--nointeraction"], ["sync", "--nointeraction"]), sys.argv
 {body}
 """
+bw_log = os.path.join(tmp, "bw.log")
 
 
 def fake_bw(body):
     path = os.path.join(bw_dir, "bw")
     with open(path, "w") as f:
-        f.write(FAKE_BW.format(py=sys.executable, body=body))
+        f.write(FAKE_BW.format(py=sys.executable, log=bw_log, body=body))
     os.chmod(path, 0o755)
 
 
-def says(status):
-    return f"print('{{\"status\": \"{status}\"}}')"
+def says(status, synced=0):
+    """synced: hours since bw's last sync (None: never)."""
+    last = None if synced is None else (datetime.now(timezone.utc) - timedelta(hours=synced)).isoformat()[:23] + "Z"
+    return f"print({json.dumps({'status': status, 'lastSync': last})!r})"
+
+
+def bw_ran():
+    """The bw commands run since the last call."""
+    ran = open(bw_log).read().split() if os.path.exists(bw_log) else []
+    open(bw_log, "w").close()
+    return ran
 
 
 real_path, real_pm, real_tool_path = os.environ["PATH"], config.LOCAL.get("password_manager"), config.tool_path
@@ -224,6 +235,27 @@ try:
         fake_bw(says(state))
         c = one(health.bitwarden)
         assert c.status == "ok" and not c.fix, (state, c)
+    # once a day it syncs, which keeps bw's login alive; not more often, and never when logged out
+    bw_ran()
+    for body, ran in ((says("locked", 23), ["status"]), (says("unauthenticated", None), ["status"]),
+                      (says("locked", 25), ["status", "sync", "status"]), (says("unlocked", None), ["status", "sync", "status"])):
+        fake_bw(body)
+        one(health.bitwarden)
+        assert bw_ran() == ran, body
+    # a login that ended on the server: "locked" until the sync (which fails) makes bw notice
+    ended = os.path.join(tmp, "bw_ended")
+    fake_bw(f"""import os
+if sys.argv[1] == "sync":
+    open({ended!r}, "w").close()
+    sys.exit(1)
+if os.path.exists({ended!r}):
+    {says("unauthenticated", None)}
+else:
+    {says("locked", 800)}""")
+    c = one(health.bitwarden)
+    assert (c.status, c.fix) == ("warn", "bitwarden_login"), c
+    fake_bw(f"if sys.argv[1] == 'sync': sys.exit(1)\n{says('locked', 48)}")  # offline: still logged in, no alarm
+    assert one(health.bitwarden).status == "ok"
     # waiting: logins NUauto made and did not export yet; your own and exported ones never count
     with open(accounts.PATH, "w") as f:
         json.dump({"a.example.com": {"site": "a.example.com", "password": "pw-a"},
@@ -244,6 +276,34 @@ try:
     assert one(health.bitwarden).status == "ok"
     open(accounts.PATH, "w").write("not json")
     assert accounts.waiting() == 0 and one(health.bitwarden).status == "ok"
+    # the window behind Add to Bitwarden / Import my logins (gui.BITWARDEN_UNLOCK, run by a real bash): a live login is
+    # unlocked; one that ended (bw notices at the sync) is logged in again; what follows runs only with a session
+    from nuauto import gui
+    window_bw = """#!{py}
+import os, sys
+open({log!r}, "a").write(" ".join(sys.argv[1:]).replace(" ", "_") + "\\n")
+ended = {ended!r}
+if sys.argv[1] == "sync":
+    sys.exit({sync})
+if sys.argv[1:] == ["login", "--check"]:
+    sys.exit(1 if ended else 0)
+assert sys.argv[1:] == [("login" if ended else "unlock"), "--raw"], sys.argv
+if {wrong}:
+    sys.exit(1)
+print("session-of-" + sys.argv[1])
+"""
+    bash = "/bin/bash"
+    for ended, sync, wrong, out in ((False, 0, False, "then session-of-unlock"), (False, 1, False, "then session-of-unlock"),
+                                    (True, 1, False, "then session-of-login"), (False, 0, True, ""), (True, 1, True, "")):
+        with open(os.path.join(bw_dir, "bw"), "w") as f:
+            f.write(window_bw.format(py=sys.executable, log=bw_log, ended=ended, sync=sync, wrong=wrong))
+        bw_ran()
+        r = health.subprocess.run([bash, "-c", gui.BITWARDEN_UNLOCK + 'echo "then $BW_SESSION"'], capture_output=True, text=True,
+                                  env={"PATH": bw_dir})
+        case = (ended, sync, wrong, r)
+        assert (r.stdout.strip().splitlines() or [""])[-1].startswith("then") == bool(out) and out in r.stdout, case
+        assert ("has ended" in r.stdout) == ended, case
+        assert bw_ran() == ["sync_--nointeraction", "login_--check", "login_--raw" if ended else "unlock_--raw"], case
     # demo mode never uses a real bw, even with one on PATH
     config.DEMO = True
     try:

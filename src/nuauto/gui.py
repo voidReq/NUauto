@@ -1416,7 +1416,7 @@ def act(body):
         # in a terminal window: Bitwarden asks for your master password itself (bw unlock); NUauto never sees it, and
         # the unlocked session stays in that window
         nuauto = shlex.quote(config.self_exe())
-        unlock = 'BW_SESSION="$(bw unlock --raw)" && export BW_SESSION && '
+        unlock = BITWARDEN_UNLOCK
         if kind == "bitwarden_install":
             return open_terminal("npm install -g @bitwarden/cli && bw login",
                                  "Installing Bitwarden's command line (npm), then logging in to it.")
@@ -2235,6 +2235,15 @@ TERMINALS = [  # (command, how it takes a command to run)
     ("kitty", []), ("alacritty", ["-e"]), ("wezterm", ["start", "--"]), ("foot", []), ("terminator", ["-x"]),
     ("xterm", ["-e"]),
 ]
+
+
+# Unlock Bitwarden in a terminal window, or log in first if its login ended (30 days unused, a changed master password...).
+# bw only notices that when it talks to its server, and `bw unlock` then crashes: so `bw sync` first (it needs no unlock;
+# offline it fails and the unlock goes on as before). `bw login --raw` leaves the vault unlocked: one password, not two.
+BITWARDEN_UNLOCK = ('bw sync --nointeraction >/dev/null 2>&1; '
+                    'if bw login --check >/dev/null 2>&1; then BW_SESSION="$(bw unlock --raw)"; '
+                    'else echo "Your Bitwarden login has ended: log in again here."; BW_SESSION="$(bw login --raw)"; fi '
+                    '&& export BW_SESSION && ')
 
 
 def open_terminal(command, intro):

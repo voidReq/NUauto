@@ -2,8 +2,8 @@
 
 Every check returns a list of Check. They change nothing, with one exception: `nuworks` opens the hidden browser
 on NUworks and, if the session expired, does the usual one-click SSO re-login (like every NUworks run), which
-refreshes the saved cookies. No check opens a login page you have to deal with, prints a secret, or touches the
-sheet's contents.
+refreshes the saved cookies. (`bitwarden` also runs `bw sync` once a day, which keeps bw's own login alive.) No check
+opens a login page you have to deal with, prints a secret, or touches the sheet's contents.
 
   python -m nuauto.health [--json] [name ...]
       names: quick (files, resume, google, nuworks_saved, updates), light (sheet, claude, firefox, discord,
@@ -317,10 +317,44 @@ def discord():
     return [check("discord", "Discord", OK, "Webhook works.")]
 
 
+BITWARDEN_SYNC_HOURS = 24  # Bitwarden drops a command-line login after 30 days without contact with its server
+
+
+def _bw_status(exe):
+    """`bw status` as a dict ({} = no answer). It only reads this computer's files: a login that expired on Bitwarden's
+    server still says "locked" here until bw next talks to the server."""
+    try:
+        r = subprocess.run([exe, "status", "--nointeraction"], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "PATH": config.tools_path()})  # bw is a node script: node on PATH
+        d = json.loads(r.stdout or "{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _bw_sync_due(last):
+    """bw's lastSync ("2026-12-27T19:18:52.075Z", or None) is a day old, or not readable."""
+    try:
+        at = datetime.fromisoformat(str(last).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return True
+    return time.time() - at > BITWARDEN_SYNC_HOURS * 3600
+
+
+def _bw_sync(exe):
+    """`bw sync` (works on a locked vault): keeps the login alive, and makes bw notice one that ended. Failing is fine
+    (offline): the next check tries again."""
+    try:
+        subprocess.run([exe, "sync", "--nointeraction"], capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "PATH": config.tools_path()})
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def bitwarden():
     """Your password manager (local_config "password_manager": "bitwarden"; optional, off by default): Bitwarden's command
     line there and logged in, and how many logins NUauto made still wait to go into your vault. Never unlocks it (its
-    "unlocked" belongs to the terminal you unlocked it in, so locked is fine here)."""
+    "unlocked" belongs to the terminal you unlocked it in, so locked is fine here). Once a day it syncs (_bw_sync)."""
     if (config.LOCAL.get("password_manager") or "") != "bitwarden":
         return [check("bitwarden", "Bitwarden", OFF, "Not used (optional: Settings > Assistant > Password manager).")]
     from nuauto import accounts
@@ -329,12 +363,11 @@ def bitwarden():
     if not exe:
         return [check("bitwarden", "Bitwarden", WARN, "Bitwarden's command line (bw) is not installed: NUauto adds its "
                       "logins to your vault with it.", ("bitwarden_install", "Install it"))]
-    try:
-        r = subprocess.run([exe, "status", "--nointeraction"], capture_output=True, text=True, timeout=60,
-                           env={**os.environ, "PATH": config.tools_path()})  # bw is a node script: node on PATH
-        status = json.loads(r.stdout or "{}").get("status")
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        status = None
+    bw = _bw_status(exe)
+    if bw.get("status") in ("locked", "unlocked") and _bw_sync_due(bw.get("lastSync")):
+        _bw_sync(exe)
+        bw = _bw_status(exe)
+    status = bw.get("status")
     if status == "unauthenticated":
         return [check("bitwarden", "Bitwarden", WARN, "Bitwarden's command line is not logged in.",
                       ("bitwarden_login", "Log in"))]

@@ -280,7 +280,8 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  Export for Bitwarden: the import file in ~/Downloads, mode 600). Password manager (optional; local_config
                  "password_manager": "bitwarden"): Use Bitwarden / Stop using it, Install it (npm @bitwarden/cli, then bw
                  login, in a terminal window), Add N to Bitwarden (a terminal window: bw unlock asks your master password
-                 itself, then `nuauto accounts export --bitwarden`), Your own logins (words their addresses contain,
+                 itself, or bw login if that login has ended (gui.BITWARDEN_UNLOCK), then `nuauto accounts export
+                 --bitwarden`), Your own logins (words their addresses contain,
                  "bitwarden_import") + Import my logins (a terminal: unlock, then `bw list items --search <word> | nuauto
                  accounts import - --only <word>` per word), Check now.
                  Homelab (a source install, never the packaged app; onboard.homelab_link): not in use: its ssh name and
@@ -406,7 +407,8 @@ HEALTH (health.py; the same checks `nuauto doctor` prints, `nuauto doctor --json
   homelab   doctor's homelab checks over ssh (homelab mode only; with remote_assist  15 min
             also the assistant's tools, its browser, Claude's folder trust, the review page)
   bitwarden only with password_manager bitwarden: bw there and logged in (`bw  15 min
-            status`; locked is fine), the logins NUauto made not in the vault yet
+            status`; locked is fine; once a day `bw sync`: Bitwarden ends a login
+            unused for 30 days), the logins NUauto made not in the vault yet
             (Add N to Bitwarden); no chip while off; demo mode never uses a real bw
   updates   age of the last scan (data/scans.json); if the last update stopped    every minute
             (data/last_run.json), why, with its fix: Log in to NUworks, Run it again,
