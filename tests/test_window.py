@@ -62,6 +62,46 @@ finally:
     for k in ("_PYI_ARCHIVE_FILE", "APPDIR", "PYTHONHOME", "NUAUTO_KEEP"):
         os.environ.pop(k, None)
 
+# ---- a run in the GUI ends when its process does, though a program it opened (a browser) still holds its output
+import time  # noqa: E402
+from nuauto import gui  # noqa: E402
+CHILD = ("import subprocess, sys; p = subprocess.Popen(['sleep', '60'], start_new_session=True); "
+         "print('pid', p.pid); print('login done'); sys.exit(int(sys.argv[1]))")
+for code, state in ((0, "done"), (3, "failed")):
+    ended = []
+    task = gui.Task("t", "T", [sys.executable, "-c", CHILD, str(code)], False, on_done=ended.append)
+    until = time.time() + 20
+    while time.time() < until and (task.state == "running" or task.settling):
+        time.sleep(0.05)
+    left = int(task.log[0].split()[1])
+    try:
+        os.kill(left, 0)  # it is still open: the run neither waited for it nor closed it
+        assert (task.state, task.code, ended) == (state, code, [task]), (task.state, task.code)
+        assert task.log[1:] == ["login done"], task.log
+    finally:
+        os.kill(left, 9)
+
+# ---- the Google logins open the browser with its output thrown away (Linux; your own $BROWSER wins)
+if sys.platform.startswith("linux"):
+    import tempfile  # noqa: E402
+    with tempfile.TemporaryDirectory() as d:
+        fake = os.path.join(d, "xdg-open")
+        with open(fake, "w") as f:
+            f.write(f'#!/bin/sh\necho noise; echo noise >&2; echo "$1" > {d}/url.tmp; mv {d}/url.tmp {d}/url\n')
+        os.chmod(fake, 0o755)
+        code = ("import webbrowser; from nuauto import window; window.quiet_webbrowser(); "
+                "print(type(webbrowser.get()).__name__, webbrowser.get().open('https://x.test/', new=1, autoraise=True))")
+        env = {k: v for k, v in os.environ.items() if k != "BROWSER"} | {"PATH": d + os.pathsep + os.environ["PATH"]}
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+        until = time.time() + 10
+        while time.time() < until and not os.path.exists(os.path.join(d, "url")):
+            time.sleep(0.05)
+        assert (r.stdout, r.stderr) == ("_Quiet True\n", ""), (r.stdout, r.stderr)
+        assert open(os.path.join(d, "url")).read().strip() == "https://x.test/"
+        r = subprocess.run([sys.executable, "-c", code.replace(".open('https://x.test/', new=1, autoraise=True)", "")],
+                           env=env | {"BROWSER": "true"}, capture_output=True, text=True, timeout=60)
+        assert "_Quiet" not in r.stdout, r.stdout
+
 # ---- the GTK helper runs with the system's python3 and only says yes or no (no window in a check)
 py = window.system_python()
 if py:

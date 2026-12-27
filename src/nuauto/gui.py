@@ -98,9 +98,11 @@ class Task:
             raise
         threading.Thread(target=self._read, daemon=True).start()
 
-    def _read(self):
+    def _lines(self):
         mark = answers.JsonIO.MARK
         for line in self.proc.stdout:
+            if self.ended:  # what the run left open (LINGER) still writes: read so it never blocks, not kept
+                continue
             line = line.rstrip("\n")
             if not line.startswith(mark):
                 self.log.append(line)
@@ -116,7 +118,16 @@ class Task:
                 self.question = msg
             elif msg.get("t") == "event":
                 self._event(msg)
+
+    LINGER = 2  # seconds for the last lines once the process has ended
+
+    def _read(self):
+        """The run ends when its process does, not when its output closes: a program it opened that stays open (your
+        browser, started by a Google login) holds that output for as long as it runs."""
+        lines = threading.Thread(target=self._lines, daemon=True)
+        lines.start()
         self.code = self.proc.wait()
+        lines.join(self.LINGER)
         self.ended, self.question, self.wait_until = now(), None, None
         self.settling = bool(self.on_done)  # so a finished run never shows its lists from before the sheet was re-read
         self.state = "stopped" if self.stopping else "done" if self.code == 0 else "failed"

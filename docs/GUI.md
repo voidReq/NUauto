@@ -446,6 +446,8 @@ SAFETY MODEL (details and tests: docs/SAFETY.md)
 - Stop: SIGINT to the run (the KeyboardInterrupt path Ctrl+C takes: nothing submitted = row stays Approved,
   Submit already clicked = Needs Human). Force stop: SIGKILL to the whole process group. If the GUI dies, the
   child's stdin closes and it stops the same way.
+- A run ends when its process ends (gui.Task), even if a program it opened still holds its output (your browser, first
+  started by a Google login); the logins also open the browser with its output thrown away (window.quiet_webbrowser).
 - One browser at a time: browser.lock_profile (flock on local/browser_profile.lock), held from launch to close. A run
   you start first stops the background NUworks check.
 - Sync (homelab mode): pull at start and every 30 minutes; push after Review and the Google login; never on a timer,
