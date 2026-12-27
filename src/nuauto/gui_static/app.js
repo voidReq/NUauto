@@ -2366,11 +2366,16 @@ screens.assistant = async (view) => {
       parts.push(el("div", { class: "card stack reply", id: "as-reply-card", testid: "as-reply-card" },
         word === "working" ? el("p", { class: "row small muted" }, el("span", { class: "spinner" }), "Working on it… (this page updates by itself when it answers)") :
           word === "waiting" ? el("p", { class: "small", text: "Waiting for your answer. All OK, submit: every guess as it is, then it submits without asking you again (only if something changed first), ends the session and marks the row." }) : null,
+        // what it typed with no answer or guess behind it (assist.all_ok_shows): listed here, All OK covers it too, so the
+        // guard doesn't ask again (2026-12-27); `typed` in the tap says which list this screen showed
+        word === "waiting" && d.typed && d.typed.items.length ? el("div", { class: "note", testid: "as-typed" },
+          el("b", { text: "It also typed these, not from your saved answers or its guesses. All OK covers them too:" }),
+          el("ul", {}, ...d.typed.items.map(([name, value]) => el("li", { class: "small", text: `${name} = ${value}` })))) : null,
         el("label", { class: "field" }, "Reply", el("span", { class: "muted small", text: "Typed into its terminal, as if you typed it there. Several lines go as one message." }), reply),
         el("div", { class: "row" }, btn("Send", "btn primary", () => ({ do: "reply", text: reply.value }), "Sending…", "as-send"),
           // the end list's answer, the same every time (review.ALL_OK; 2026-12-17, my request): only while it waits for you;
           // since 2026-12-18 also the go-ahead for its Submit (assist.take_all_ok), and it ends by itself after (`submitted`)
-          word === "waiting" ? btn("All OK, submit", "btn", { do: "all_ok" }, "Sending…", "as-all-ok") : null),
+          word === "waiting" ? btn("All OK, submit", "btn", { do: "all_ok", typed: d.typed ? d.typed.fp : null }, "Sending…", "as-all-ok") : null),
         el("hr", { class: "sep" }),
         el("p", { class: "small muted", text: `Done? End: it went through marks the row ${d.site ? "done on the company site" : "Applied (dated today)"}${d.nuworks_side ? ", then submits the same job on NUworks by itself" : ""}. End: not submitted leaves it as it was. An application that wants answers in your own words: End: requires free-response (the row is tagged free-response and stays, for the assistant later). A site that refuses the homelab's browser (a sign-in page with no way in): End: do it on the laptop (the homelab never starts it again). A posting that has closed (or one you won't apply to): End: drop it. No question after any of them.` }),
         el("div", { class: "row" }, menuButton("End the session", "as-end", [

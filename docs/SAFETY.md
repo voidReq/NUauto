@@ -201,9 +201,10 @@ THE HOMELAB (remote.py, review.py, link.py, screen.py, deploy.py, sync.py; gui.p
 - All OK, submit as the go-ahead for the Submit (2026-12-18, my request: "make it automatically make those one thing"):
   your tap (the page, or a hold on the glasses) writes a pass (all_ok.json, mode 600) with the page it is on and what is
   typed in it (typed_print); the guard lets one Submit button click through with it, for assist.ALL_OK_TTL (15 min),
-  only on that page, nothing typed since, every guess answered, nothing typed with no answer behind it; a key or Enter,
+  only on that page, nothing typed since, every guess answered, and values typed with no answer behind them only when the
+  screen you tapped on listed them (2026-12-27: all_ok_shows; the tap sends that list's fingerprint back); a key or Enter,
   anything else, or a second click: used up, and the guard asks as before (the question says why). Typing or another
-  page withdraws it. The agent can't write it (no Write tool; Bash only the answer bank) | assist.arm_all_ok,
+  page withdraws it. The agent can't write it (no Write tool; Bash only the answer bank) | assist.all_ok_shows, arm_all_ok,
   take_all_ok, pre_hook, withdraw; review.act (all_ok) | test_assist, test_review
 - The end after a Submit (2026-12-18, my request: "have agents end sessions automatically if it goes through"): only
   the agent's `submitted "<words>"`, and only when a Submit you approved has run in this run (its PostToolUse after the

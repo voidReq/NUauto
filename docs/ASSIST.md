@@ -80,8 +80,10 @@ times out (60 s; the homelab waits longer for my tap) blocks (hooks' "onFailure"
 - (2026-12-18, my request: "the agent triggers a review, and i all ok it, and it submits/ends session/updates
   spreadsheet") On the homelab, your All OK, submit on its end list (the page, the glasses) is that review: the guard
   lets its next Submit button click through without asking (assist.take_all_ok: one click, the page it was on when you
-  tapped, nothing typed since, every guess answered, nothing typed with no answer behind it, within 15 minutes; else it
-  asks as before, saying why). The agent records your "all ok" and clicks Submit at once (the prompt).
+  tapped, nothing typed since, every guess answered, within 15 minutes; else it asks as before, saying why). Values it
+  typed with no saved answer or guess behind them are listed beside the button (assist.all_ok_shows), and the tap covers
+  them (2026-12-27: 25 of the first 41 taps were asked again over a work entry or a date nobody had shown me); a screen
+  that didn't list them (an old page still open) is asked as before. The agent records your "all ok" and clicks Submit at once (the prompt).
 - Doesn't ask (my calls, 2026-10-10): a sign-in / create-account page's own "Submit" / "Confirm" and Enter there
   (assist.sign_in_page: the latest snapshot has a password box and only account boxes; any other question on the page
   and it asks again); the job posting's own "Apply" / "Apply now" and Enter there (assist.posting_page: the row's link,

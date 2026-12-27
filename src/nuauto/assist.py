@@ -1515,26 +1515,40 @@ def take_grant(d, target, state):
         return g
 
 
-def arm_all_ok(d, by):
-    """(the review page: All OK, submit) The go-ahead for this session's next Submit click: on the page it is on now,
-    with what is typed in it now (typed_print), for ALL_OK_TTL. take_all_ok uses it, once."""
-    import time
+def locked_state(d):
+    """A run's state.json, read under the hooks' own lock (never a half-written one); {} if there is none."""
     try:
-        with open(os.path.join(d, "state.json")) as f:  # (under the hooks' own lock: never a half-written state)
+        with open(os.path.join(d, "state.json")) as f:
             fcntl.flock(f, fcntl.LOCK_SH)
-            st = json.load(f)
+            return json.load(f)
     except (OSError, ValueError):
-        st = {}
-    now = time.time()
+        return {}
+
+
+def all_ok_shows(d):
+    """What the review page and the glasses show with All OK, submit: every value typed with no saved answer or guess
+    behind it ([field, value], whole), and the fingerprint your tap sends back as proof of what it showed (arm_all_ok)."""
+    st = locked_state(d)
+    return {"items": [[name, value] for name, value in unexplained(st)], "fp": typed_print(st)}
+
+
+def arm_all_ok(d, by, shown=None):
+    """(the review page: All OK, submit) The go-ahead for this session's next Submit click: on the page it is on now,
+    with what is typed in it now (typed_print), for ALL_OK_TTL. take_all_ok uses it, once. shown: the fingerprint of
+    the list you had on screen (all_ok_shows); only when it is still that does the tap cover the values listed there."""
+    import time
+    st = locked_state(d)
+    now, fp = time.time(), typed_print(st)
     with approval_lock(d):
         write_private(os.path.join(d, ALL_OK_FILE), {"by": by, "at": now, "until": now + ALL_OK_TTL,
-                                                     "url": st.get("current_url") or "", "fp": typed_print(st)})
+                                                     "url": st.get("current_url") or "", "fp": fp, "shown": shown == fp})
 
 
 def take_all_ok(d, state, tool, target):
     """Your All OK, submit as the go-ahead for this Submit-type action: (pass, None), or (None, why it doesn't cover it;
     None when you didn't tap it). Used up either way: one click, on the page you saw when you tapped, nothing typed since,
-    every guess answered, nothing typed with no answer behind it (else the guard asks you as before)."""
+    every guess answered, and every value typed with no answer behind it listed beside the button you tapped (else the
+    guard asks you as before)."""
     import time
     with approval_lock(d):
         p = read_json(os.path.join(d, ALL_OK_FILE))
@@ -1551,8 +1565,8 @@ def take_all_ok(d, state, tool, target):
         why = "something was typed into the page after you tapped it"
     elif any(not g.get("resolved") for g in (state.get("guesses") or {}).values()):
         why = "some of its guesses are still not answered"
-    elif unexplained(state):
-        why = "something is typed with no saved answer or guess behind it"
+    elif unexplained(state) and not p.get("shown"):  # (listed beside the button: your tap was the check of them)
+        why = "something is typed with no saved answer or guess behind it, and your screen didn't list it"
     else:
         return p, None
     log(d, f"All OK, submit not used: {why}")
