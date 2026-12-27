@@ -2677,6 +2677,9 @@ screens.settings = async (view) => {
     folders.value = (s.assist_read_paths || []).join("\n");
     const writeups = el("textarea", { rows: "2", "aria-label": "Your writeups", testid: "set-writeups" });
     writeups.value = (s.assist_writeups || []).join("\n");
+    const instructions = el("textarea", { rows: "4", maxlength: "3000", "aria-label": "Your instructions", testid: "set-instructions",
+      placeholder: "One per line, like: Don't list my club as job experience." });
+    instructions.value = s.assist_instructions || "";
     const slots = el("select", { "aria-label": "Assistants at once", testid: "set-assist-slots" }, ...[1, 2, 3].map((n) => el("option", { value: String(n), text: String(n) })));
     slots.value = String(d.assist_slots);
     const ping = el("input", { type: "checkbox", checked: !!d.assist_discord, testid: "set-assist-discord" });
@@ -2700,6 +2703,7 @@ screens.settings = async (view) => {
     return el("div", { class: "card stack", testid: "assistant-settings" }, el("h2", { text: "Company-site assistant" }),
       el("label", { class: "field" }, "Email for job-site accounts", el("span", { class: "muted small", text: "When a company's site needs an account (Workday and others), the assistant makes one with this email. Each site gets its own random password; the assistant never sees it." }), email),
       el("label", { class: "field" }, "Effort", el("span", { class: "muted small", text: "How hard it thinks (Claude Code's effort). Nothing is submitted without your review either way." }), effort),
+      el("label", { class: "field" }, "Your instructions (optional)", el("span", { class: "muted small", text: "Every assistant started from now on follows these, on each computer. They come before your resume and saved answers. They can't switch off your review before Submit." }), instructions),
       here ? el("p", { class: "small muted", text: "The folders it may read are on your laptop: set them in NUauto there (the homelab gets copies)." }) : [
         el("label", { class: "field" }, "Folders it may read", el("span", { class: "muted small", text: "Your projects, one per line: it reads them for longer answers. Keys, tokens, .env files and NUauto's own logins are never read." }), folders),
         el("label", { class: "field" }, "Writeups (optional)", el("span", { class: "muted small", text: "Folders of your own project or security writeups, one per line: where it looks first for material for longer answers (copied to your homelab if its assistant runs there)." }), writeups)],
@@ -2711,7 +2715,8 @@ screens.settings = async (view) => {
           `Logins it made: ${plural(L.sites, "site")}${L.new ? `, ${L.new} not exported yet` : ", all exported"}` }), here || pmOn ? null : exportBtn),
       el("div", {}, el("button", { class: "btn primary", text: "Save", testid: "assistant-save", onclick: async () => {
         try {
-          const both = { accounts_email: email.value, assist_effort: effort.value, assist_slots: Number(slots.value), assist_discord: ping.checked };
+          const both = { accounts_email: email.value, assist_effort: effort.value, assist_slots: Number(slots.value), assist_discord: ping.checked,
+            assist_instructions: instructions.value };
           d = await api.post("/api/settings", here ? both :
             { ...both, assist_read_paths: lines(folders), assist_writeups: lines(writeups) });
           toast("Saved."); draw();

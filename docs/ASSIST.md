@@ -104,6 +104,14 @@ times out (60 s; the homelab waits longer for my tap) blocks (hooks' "onFailure"
 - Homelab only (config.IS_SERVER): navigating, a tab, WebFetch, or touching a page on my own machines or network
   (localhost, LAN, Tailscale, one-word names; assist.own_network) is refused: the homelab's page and screen live there.
 
+YOUR INSTRUCTIONS (2026-12-27, my request)
+- Settings > Assistant > Your instructions (local_config.json "assist_instructions", up to 3000 characters; both machines'
+  pages, merged like any setting): put in every session's context (assist.instructions, context_text), so one that is
+  already running keeps what it started with. They come before my resume, saved answers and what a site filled in from
+  the resume; the guard's rules stay (no Submit without me, passwords, captchas, files). Following them is prompt-only.
+- A saved answer that goes against them: `guess --instructed` (assist.record_guess), refused without instructions, over an
+  answer I gave this run or a leave-blank one. The saved answer stays; I confirm the guess at the end (`once`).
+
 GUESS, THEN ASK ONCE (2026-10-11, my call: "fill the questions with their best guess and then navigate to the end,
 asking all their questions at once")
 - Answer bank commands (the agent's only Bash; assist.BASH_COMMANDS): answer, guess, guesses, save, once, confirm,

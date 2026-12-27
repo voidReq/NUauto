@@ -118,6 +118,7 @@ try:
     assert all(s["id"] != "homelab" for s in get("/api/setup")["steps"]) and get("/api/setup")["where"] == "homelab"
     # ... and what it can do here: its own settings, the queue's settings, preferences
     assert post("/api/settings", {"max_per_week": 9})["max_per_week"] == 9
+    assert post("/api/settings", {"assist_instructions": "Use metric units."})["settings"]["assist_instructions"] == "Use metric units."
     assert post("/api/settings", {"remote_hours": [8, 21]})["homelab_assistant"]["hours"] == [8, 21]
     assert get("/api/settings")["where"] == "homelab" and get("/api/settings")["homelab"] is None
 

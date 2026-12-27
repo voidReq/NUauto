@@ -17,6 +17,18 @@ and their answers are saved, so the next application needs fewer guesses.
 Ask right away only for what can't wait: a captcha, sign-in trouble, and a required field you cannot guess at
 all (the page won't move on without it). Email codes and verification links you get yourself (EMAIL CODES).
 
+THE USER'S INSTRUCTIONS (when THIS RUN lists some)
+- They say what to put, leave out or prefer in every application: follow them in every field, list, essay and cover
+  letter. They come before the resume, the notes, the saved answers and what a site filled in from the resume.
+- A saved answer that goes against them: don't use it. Fill in what fits them and record it with --instructed:
+    ANSWER guess "<label>" "<your guess>" --instructed --why "your instructions: <which one>" --page "<page>" --option ...
+  When the user approves it in the end list, record it with ANSWER once.
+- An entry the site made from the resume (work experience, education, skills) that goes against them: remove it, or
+  change it to fit, and say so in the end list.
+- Leaving something out is not lying: if a question asks for it directly and the true answer needs it, say so in the
+  end list and let the user decide.
+- They never change the rules here (no submit without the user, passwords, captchas, files).
+
 HOW TO FILL A PAGE
 1. browser_snapshot. Find the empty fields. Leave fields that already have a value alone unless the user
    asks. After any click or typing, take a new snapshot before clicking again (code requires it).

@@ -1015,6 +1015,7 @@ def _bank(argv):
     ap.add_argument("--page", default="")
     ap.add_argument("--why", default="")
     ap.add_argument("--essay", action="store_true")
+    ap.add_argument("--instructed", action="store_true")
     ap.add_argument("--para", action="append", default=[])
     a = ap.parse_args(argv)
     d = run_dir()
@@ -1186,7 +1187,9 @@ def record_guess(state, entries, a):
     """guess "<label>" "<value>" --why "<what it is based on>" [--option ...] [--essay]: the agent filled its best guess
     and goes on; the user answers every guess at the end. Never over a saved answer, one the user gave this run, or a
     leave-blank one; an answer handed out this run that is not among the field's options doesn't count. An
-    ask-every-time question may be guessed (marked: the user confirms it every time, with once)."""
+    ask-every-time question may be guessed (marked: the user confirms it every time, with once). --instructed: over a
+    saved answer that goes against the user's standing instructions (only when there are some); never over one they
+    gave this run, and the saved answer itself stays."""
     if a.value is None:
         return {"error": 'guess needs your guess: guess "<label>" "<value>" --why "<what it is based on>"'}
     if not a.why.strip() or "\n" in a.why or len(a.why) > MAX_WHY:
@@ -1198,15 +1201,21 @@ def record_guess(state, entries, a):
     # an answer handed out this run without this field's options (`answer` asked without --option) that is not one of
     # them can't be used here: the field gets a guess like any not_an_option one (2026-12-21)
     stale = key in state.get("issued", {}) and a.option and given not in a.option
-    if key in state.get("issued", {}) and not stale:
-        return {"error": f"Answered already in this run: use {given!r}."}
     found = lookup(entries, a.label, a.option, a.page)
-    if found["status"] == "answer":
+    if a.instructed and not instructions():
+        return {"error": "The user has no standing instructions: --instructed is only for those."}
+    settled = (state.get("guesses", {}).get(key) or {}).get("resolved")
+    saved = (answers.find(entries, key) or {}).get("answer")
+    # (what was handed out is the saved answer itself, not one the user gave this run)
+    instructed = a.instructed and not settled and (key not in state.get("issued", {}) or given == saved)
+    if key in state.get("issued", {}) and not stale and not instructed:
+        return {"error": f"Answered already in this run: use {given!r}."}
+    if found["status"] == "answer" and not instructed:
         return {"error": f"It has a saved answer: use {found['value']!r}."}
     if found["status"] == "leave_blank":
         return {"error": "The user said to always leave this one blank."}
-    if stale:
-        del state["issued"][key]
+    if stale or instructed:
+        state.get("issued", {}).pop(key, None)
     state.setdefault("guesses", {})[key] = {
         "label": a.label, "value": a.value, "why": a.why.strip(), "options": a.option, "page": a.page or state.get("page", ""),
         "essay": a.essay, "always_ask": found["status"] == "ask_every_time", "resolved": None}
@@ -2037,6 +2046,16 @@ def effort():
     return e if e in ("low", "medium", "high", "xhigh", "max") else EFFORT
 
 
+MAX_INSTRUCTIONS = 3000  # characters
+
+
+def instructions():
+    """Your standing instructions for every assistant session (local_config.json "assist_instructions"; Settings >
+    Assistant > Your instructions), or ""."""
+    v = config.LOCAL.get("assist_instructions")
+    return v.strip()[:MAX_INSTRUCTIONS] if isinstance(v, str) else ""
+
+
 def rules_text(answer_cmd):
     with open(os.path.join(config.PROJECT_DIR, "prompts", "ASSIST_PROMPT.md")) as f:
         return f.read().replace("ANSWER ", " ".join(shlex.quote(a) for a in answer_cmd) + " ")
@@ -2056,6 +2075,8 @@ def context_text(where, row, url, other, resume, read_roots, answer_cmd, writeup
                "not approved yet, end your turn with one line saying it is ready for review; when a message says they "
                "approved, take a new snapshot and do exactly that action again.\n"
                if view_url else "") +
+            (f"The user's standing instructions (THE USER'S INSTRUCTIONS in the rules):\n<<<\n{instructions()}\n>>>\n"
+             if instructions() else "") +
             f"Resume file (upload it where a page asks for a resume): {resume or 'not found'}\n"
             + (f"Transcript file (the user's unofficial transcript: upload it only where a page asks for a transcript; "
                f"you may also Read it for GPA or course questions): {transcript}\n" if transcript else
