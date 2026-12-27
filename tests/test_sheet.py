@@ -172,6 +172,10 @@ ws = FakeWS([HEADERS, ["https://x/1", "Co", "Job", "Needs Human", "External appl
 sheet.drop(ws, 2, "https://x/1", "duplicate")
 assert ws.values[1][3:6] == ["Failed", f"Dropped {date.today():%Y-%m-%d}: a duplicate of another row. External application: x", ""]
 assert sheet.approved(sheet.read_rows(ws)) == []
+ws = fresh()                                       # the assistant's `closed`: the site's words are kept too
+sheet.drop(ws, 2, "https://x/1", "closed", "This job is closed")
+assert ws.values[1][3] == "Failed" and ws.values[1][4].startswith(
+    f'Dropped {date.today():%Y-%m-%d}: the posting has closed (the site: "This job is closed").'), ws.values[1]
 sheet.drop(fresh(), 2, "https://x/1", "nonsense")  # an unknown reason is "not applying"
 expect(SheetError, lambda: sheet.drop(fresh("Applied"), 2, "https://x/1"))
 expect(SheetError, lambda: sheet.drop(fresh("Proposed"), 2, "https://x/1"))

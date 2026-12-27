@@ -229,6 +229,9 @@ COMPANY-SITE AGENT (`nuauto assist`; every rule: docs/ASSIST.md, read it before 
   on its end list is my review and the go-ahead for its next Submit click (assist.take_all_ok: that page, nothing typed
   since, every guess answered; else the guard asks). After a Submit I approved, once the site confirms, the agent runs
   `submitted` and the session ends by itself, row updated (both machines; docs/ASSIST.md, THE END).
+- (2026-12-27, my request) When the site says the posting has closed, the agent runs `closed "<its words>"`: code checks them,
+  the session ends by itself and the row is dropped (Failed, the words in Notes), without asking me; never a Still owed
+  row, nor after a Submit I approved (both machines; docs/ASSIST.md, THE END).
 - (2026-11-12, my call: "so we don't have jobs going to still owed") After my Yes on a homelab session (its End menu
   carries the answer: End: it went through / not submitted, no second question), a NUworks job's NUworks side is sent
   by itself: apply.submit_nuworks_side, no window, nobody to ask; NUworks busy = queued, the timer retries

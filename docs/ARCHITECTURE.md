@@ -170,7 +170,7 @@ MAIN FLOWS
     tool call -> `assist.py hook pre|post` -> decide() / update_after() (on the homelab, a SmartRecruiters page ->
     leave_for_laptop: continue false, `assist.py end-laptop` types /exit); answer-bank Bash -> bank() (`submitted` after a
     confirmed Submit: END_FILE auto, continue false, end-laptop ends it: /exit in tmux, or on the laptop SIGTERM to
-    claude.pid). After the session, "did you submit?" (the End menu's or `submitted`'s answer, END_FILE, instead);
+    claude.pid; `closed`, the posting has closed: DROP_FILE auto, the same end, then drop_closed -> sheet.drop). After the session, "did you submit?" (the End menu's or `submitted`'s answer, END_FILE, instead);
     y -> sheet.mark_applied_by_hand -> (company-site
     NUworks rows) nuworks_side -> apply.submit_nuworks_side; on the homelab the QUEUED note, then nuworks_side_now (no
     window), and the timer's nuworks_side_due (remote.auto) for one NUworks was busy for.

@@ -224,7 +224,8 @@ AN ASSISTANT'S SCREEN (#/assistant/<slot> in the homelab's app; review.view / ac
                     row becomes Failed through sheet.drop with the reason (like Drop in Apply), dropped.json
                     (assist.DROP_FILE) keeps the run from asking "Did it go through?", then /exit; back to the list.
                     Nothing ends if the row can't be dropped, nor after a Submit approved in that run
-                    (review.drop_and_end).
+                    (review.drop_and_end). When the site says the posting has closed, the agent does this itself
+                    (`closed`, 2026-12-27: docs/ASSIST.md, THE END).
   Ended             Did it go through? Yes / No / No: it wants free-response answers / No: do it on the laptop (typed into
                     the launcher's question; the free-response one tags the row first, then types n). One tap:
                     back to Apply > Assistants, and the screen says your answer until the run closes. A session you

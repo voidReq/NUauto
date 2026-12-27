@@ -1425,6 +1425,40 @@ try:
     assert outcomes == [("other", 5, "https://jobs.example.org/apply-page", False, "n")], outcomes
     log_text = open(os.path.join(run_dir, "actions.log")).read()
     assert "dropped on the review page" in log_text and "stays Approved" not in log_text and stopped == [1]
+    # (2026-12-27) the agent's `closed` (dropped.json, auto), on both machines: no question; the launcher drops the row with
+    # the site's words; on the homelab one ping says so and it is recorded as a No
+    CLOSED_SESSION = ("import json, os, time; open(os.path.join(os.environ[%r], %r), 'w').write(json.dumps({'auto': True, "
+                      "'why': 'closed', 'said': 'This job is closed', 'at': time.time() - AGO}))"
+                      % (assist.STATE_ENV, assist.DROP_FILE))
+    drops, real_drop = [], sheet.drop
+    try:
+        sheet.drop = lambda *a: drops.append(a)
+        for server in (True, False):
+            time.sleep(1.1)
+            drops.clear()
+            run_dir = drive(CLOSED_SESSION.replace("AGO", "0"), server=server, ws="WS")
+            assert asked_line == [] and drops == [("WS", 5, "https://jobs.example.org/the-row", "closed", "This job is closed")], drops
+            log_text = open(os.path.join(run_dir, "actions.log")).read()
+            assert f"{assist.ENDED_BY_ITSELF}: the posting has closed ('This job is closed')" in log_text, log_text
+            assert "Dropped in the sheet" in log_text and "End: drop it" not in log_text and "stays Approved" not in log_text
+            att = json.load(open(os.path.join(run_dir, assist.ATTENTION)))
+            assert review.status({"approval": None, "attention": att}) == ("answered", "The posting has closed: dropping it")
+            assert outcomes == ([("other", 5, "https://jobs.example.org/apply-page", False, "n")] if server else [])
+            assert len(pings) == (1 if server else 0) and all("has closed" in p and "This job is closed" in p for p in pings), pings
+        # the sheet can't be changed: said so, never silently
+        sheet.drop = lambda *a: (_ for _ in ()).throw(sheet.SheetError("Row 5 is Failed"))
+        time.sleep(1.1)
+        run_dir = drive(CLOSED_SESSION.replace("AGO", "0"), ws="WS")
+        assert "Could not drop it in the sheet (SheetError)" in open(os.path.join(run_dir, "actions.log")).read()
+        assert "drop it yourself" in pings[0] and asked_line == []
+        # written long before the end (you went on after it), or a Submit you approved: not dropped, the question as before
+        sheet.drop = lambda *a: drops.append("no")
+        for ago, approved in ((assist.END_FRESH + 60, False), (0, True)):
+            time.sleep(1.1)
+            drive(CLOSED_SESSION.replace("AGO", str(ago)), approved=approved)
+            assert len(asked_line) == 1 and "no" not in drops, (ago, approved, asked_line, drops)
+    finally:
+        sheet.drop = real_drop
     # no laptop.json: the question as before, the finish attention and the ping, the answer recorded
     time.sleep(1.1)
     run_dir = drive("pass", answer="n")
