@@ -1216,6 +1216,23 @@ def insights_get(source="nuworks", pick="pool", only=""):
     return {**insights.collect(APP.rows, pick, only), "source": "nuworks", **both}
 
 
+def sent_get():
+    """How many applications you sent each day, week and month, both tabs of the sheet (insights.sent_over_time). A tab
+    that can't be read is None there: the page says so instead of showing fewer as if that were all."""
+    from nuauto import insights
+    from nuauto import intern
+    try:
+        APP.refresh_rows()
+    except Exception:
+        pass
+    try:
+        other = other_rows(fresh=False)
+    except Exception:
+        other = None
+    return {**insights.sent_over_time({"nuworks": APP.rows, "other": other}),
+            "labels": {"nuworks": "NUworks co-ops", "other": f"{intern.TERM} internships" if intern.ENABLED else "Other jobs"}}
+
+
 def job_detail(tab, url):
     """One Apply row's saved posting for its dropdown (read-only): where, pay, when it closes, the skills, kinds of work
     and tags NUworks (or the internship list) gives, and the text. known is False when NUauto holds nothing on that link."""
@@ -3092,6 +3109,7 @@ GET_ROUTES = {
                                     q.get("recheck") == "1"),
     "/api/jobs/text": lambda q: job_texts("other" if q.get("tab") == "other" else "nuworks"),
     "/api/insights": lambda q: insights_get(q.get("source", "nuworks"), q.get("set", "pool"), q.get("only", "")),
+    "/api/sent": lambda q: sent_get(),
     "/api/company": lambda q: company(),
     "/api/assistants": lambda q: assistants_get(),
     "/api/task": lambda q: {"task": APP.task.view(int(q.get("after", 0) or 0)) if APP.task else None},

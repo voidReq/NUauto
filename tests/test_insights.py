@@ -148,6 +148,38 @@ assert insights.facets({"location": "Remote, USA"}, None) == {"remote"} and insi
 e = insights.summarize([], {}, [], today=TODAY)
 assert e["pool"]["count"] == 0 and e["pool"]["pay"]["median"] is None and e["statuses"] == [] and e["rows"] == 0
 
+# applications sent per day, week, month: both tabs, by the row's Date; what counts toward the weekly limit counts here
+from datetime import date
+from nuauto import config
+D = date(2026, 12, 27)  # a Sunday
+sent = lambda n, status, day, notes="": sheet.Row(n, f"https://x.example/{n}", "Co", "Co-op", status, notes, day)
+main = [sent(2, "Applied", "2026-12-27"), sent(3, "Interview", "2026-12-27"), sent(4, "Rejected", "2026-12-22"),
+        sent(5, "Applied", "2026-12-21"), sent(6, "Accepted", "2026-10-07"), sent(7, "Approved", ""),
+        sent(8, "Failed", "2026-12-26", "Dropped 2026-12-26: withdrawn."), sent(9, "Applied", "soon"), sent(10, "Applied", "2027-01-02"),
+        sent(11, "Approved", "2026-12-20", f"{sheet.REAPPLY_MARK} (first sent 2026-12-20).")]
+other = [sent(2, "Applied", "2026-12-27"), sent(3, "Applied", "2026-11-30")]
+was, config.WEEK_START = config.WEEK_START, date(2026, 10, 6)  # a Tuesday: weeks run Tuesday to Monday
+o = insights.sent_over_time({"nuworks": main, "other": other}, today=D)
+P = o["periods"]
+assert o["tabs"] == {"nuworks": 6, "other": 2} and o["undated"] == 2 and o["week_day"] == "Tuesday", o
+assert P["day"][-1] == {"start": "2026-12-27", "end": "2026-12-27", "nuworks": 2, "other": 1, "count": 3}
+assert P["day"][0]["start"] == "2026-10-07" and len(P["day"]) == 82 and P["day"][-2]["count"] == 0  # every day, empty ones too
+assert P["week"][-1] == {"start": "2026-12-22", "end": "2026-12-27", "nuworks": 3, "other": 1, "count": 4}
+assert P["week"][-2]["start"] == "2026-12-15" and P["week"][-2]["end"] == "2026-12-21" and P["week"][-2]["count"] == 2
+assert P["week"][-1]["nuworks"] == sheet.week_count([date.fromisoformat(r.date) for r in main[:5]], D)  # Today's own week
+assert [(p["start"], p["count"]) for p in P["month"]] == [("2026-10-01", 1), ("2026-11-01", 1), ("2026-12-01", 6)], P["month"]
+assert all(sum(p["count"] for p in ps) == 8 for ps in P.values())  # the same applications, however they are cut
+assert "3 today, 4 this week, 6 this month" in insights.sent_text(o) and "Dec 2026" in insights.sent_text(o)
+config.WEEK_START = date(2026, 12, 29)  # a first week still ahead: its weekday holds before it too
+assert insights.period_start(D, "week") == date(2026, 12, 22)
+config.WEEK_START = None  # no week_start: Monday to Sunday
+o = insights.sent_over_time({"nuworks": main, "other": None}, today=D)
+assert o["week_day"] == "Monday" and o["periods"]["week"][-1]["count"] == 4 and o["tabs"]["other"] is None
+o = insights.sent_over_time({"nuworks": [], "other": []}, today=D)  # nothing sent: a few empty periods
+assert {u: len(p) for u, p in o["periods"].items()} == insights.SENT_SHOWN and o["tabs"] == {"nuworks": 0, "other": 0}
+assert "can't read" in insights.sent_text(insights.sent_over_time({"nuworks": None, "other": None}, today=D))
+config.WEEK_START = was
+
 # the terminal text: one block per question, the numbers from above
 t = insights.text(s)
 assert "Your sheet: 6 rows" in t and "Your pool: 5 jobs" in t and "median $29.50/h" in t and "Applied: 3 jobs" in t

@@ -2074,6 +2074,60 @@ function tile(label, value, note, testid) {
     el("div", { class: "tile-value", text: value }), note ? el("div", { class: "tile-note", text: note }) : null);
 }
 
+// Applications sent per day, week or month (/api/sent, insights.sent_over_time): both tabs of the sheet together, stacked,
+// whatever the switches below it show. One window of periods at a time (SENT_WINDOW), Earlier / Later through the rest; the
+// line under the bars says what the bar you point at (or tap, or tab to) holds. The unit is remembered for the session.
+const SENT_WINDOW = { day: 14, week: 12, month: 12 };
+function sentCard() {
+  const card = el("div", { class: "card", testid: "ins-sent" }, el("h2", { text: "Applications sent" }), el("p", { class: "muted", text: "Reading your sheet…" }));
+  let d, unit = sessionStorage.getItem("insightsUnit"), back = 0;  // back: how many windows before the newest
+  if (!SENT_WINDOW[unit]) unit = "day";
+  const on = (iso, opts) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, opts);
+  const short = (iso) => on(iso, { month: "short", day: "numeric" });
+  const name = (p) => unit === "day" ? on(p.start, { weekday: "short", month: "short", day: "numeric" }) :
+    unit === "month" ? on(p.start, { month: "long", year: "numeric" }) : p.start === p.end ? short(p.start) : `${short(p.start)} – ${short(p.end)}`;
+  function draw() {
+    const all = d.periods[unit], size = SENT_WINDOW[unit], end = all.length - back * size;
+    const shown = all.slice(Math.max(0, end - size), end), top = Math.max(1, ...shown.map((p) => p.count));
+    const keys = ["nuworks", "other"].filter((k) => d.tabs[k]), unread = ["nuworks", "other"].filter((k) => d.tabs[k] === null);
+    const split = (p) => keys.length > 1 && p.count ? ` (${keys.filter((k) => p[k]).map((k) => `${p[k]} ${d.labels[k]}`).join(", ")})` : "";
+    const sum = shown.reduce((t, p) => ({ count: t.count + p.count, nuworks: t.nuworks + p.nuworks, other: t.other + p.other }), { count: 0, nuworks: 0, other: 0 });
+    const first = shown[0], last = shown[shown.length - 1];
+    const range = `${unit === "week" ? `${short(first.start)} to ${short(last.end)}` : `${name(first)} to ${name(last)}`}: ${sum.count} sent${split(sum)}`;
+    const line = el("p", { class: "small muted", testid: "sent-line", text: range });
+    const bars = el("div", { class: "vbars sent-bars" + (shown.length > 8 ? " many" : ""), testid: "sent-bars" }, ...shown.map((p) => {
+      const text = `${name(p)}: ${p.count} sent${split(p)}`;
+      const say = () => { bars.querySelectorAll(".on").forEach((b) => b.classList.remove("on")); bar.classList.add("on"); line.textContent = text; };
+      const bar = el("div", { class: "vb", tabindex: "0", role: "img", "aria-label": text, onpointerenter: say, onfocus: say, onclick: say },
+        el("span", { class: "vb-col" }, el("span", { class: "vb-n", text: p.count ? String(p.count) : "" }), ...["other", "nuworks"].filter((k) => p[k]).map((k) =>
+          el("span", { class: `vb-bar ${k}`, "data-h": (100 * p[k]) / top }))),
+        el("span", { class: "vb-label", text: unit === "month" ? on(p.start, { month: "short" }) : short(p.start) }));
+      return bar;
+    }));
+    bars.style.gridTemplateColumns = `repeat(${shown.length}, minmax(0, 1fr))`;
+    bars.addEventListener("pointerleave", () => { bars.querySelectorAll(".on").forEach((b) => b.classList.remove("on")); line.textContent = range; });
+    const now = (u, text) => el("span", { testid: `sent-now-${u}` }, el("b", { text: String(d.periods[u][d.periods[u].length - 1].count) }), el("span", { class: "muted", text }));
+    fill(card, el("div", { class: "row between" }, el("h2", { text: "Applications sent" }),
+      el("div", { class: "seg", role: "group", "aria-label": "Count by" }, ...[["day", "Day"], ["week", "Week"], ["month", "Month"]].map(([u, t]) =>
+        el("button", { "aria-pressed": String(unit === u), testid: `sent-${u}`, text: t,
+          onclick: () => { unit = u; back = 0; sessionStorage.setItem("insightsUnit", u); draw(); } })))),
+      unread.length ? el("p", { class: "note warn", testid: "sent-unread", text: `Not counted: ${unread.map((k) => d.labels[k]).join(" and ")} (can't read that tab of your sheet right now).` }) : null,
+      unread.length === 2 ? null : [
+        el("div", { class: "sent-now" }, now("day", "today"), now("week", "this week"), now("month", "this month")),
+        bars,
+        el("div", { class: "row between" }, line, all.length > size ? el("div", { class: "row" },
+          el("button", { class: "btn small ghost", testid: "sent-earlier", text: "‹ Earlier", disabled: end - size <= 0, onclick: () => { back += 1; draw(); } }),
+          el("button", { class: "btn small ghost", testid: "sent-later", text: "Later ›", disabled: back === 0, onclick: () => { back -= 1; draw(); } })) : null),
+        keys.length > 1 ? el("div", { class: "sent-legend", testid: "sent-legend" }, ...keys.map((k) => el("span", {}, el("i", { class: k }), d.labels[k]))) : null,
+        unit === "week" ? el("p", { class: "small muted", text: `Weeks start on ${d.week_day}.` }) : null,
+        d.undated ? el("p", { class: "small muted", testid: "sent-undated", text: `${d.undated} more with no usable date in your sheet.` }) : null]);
+    sizeBars(card);
+  }
+  api.get("/api/sent").then((got) => { d = got; draw(); }).catch((e) =>
+    fill(card, el("h2", { text: "Applications sent" }), el("p", { class: "note fail", text: e.message })));
+  return card;
+}
+
 // Two sources when Summer internships are on (state.internships): the NUworks co-ops and the internships, each with its own
 // pool, applications and sheet tab. Within one: a set of jobs (your pool, applied, interview...: insights.SETS) narrowed by
 // tags the jobs carry (Massachusetts, a kind of work, one of your tags: insights.facets), several at once (2026-11-16).
@@ -2102,6 +2156,7 @@ screens.insights = async (view) => {
   }
   async function go(k, o) { pick = k; only = o; if (await load()) draw(); }
   if (!await load()) return {};
+  const sent = sentCard();  // one for the whole visit: the switches below don't change it
   function draw() {
     const g = d.view, p = g.pay, intern = d.source === "intern", ii = d.internships;  // ii: internships on (its term)
     source = d.source;
@@ -2158,7 +2213,7 @@ screens.insights = async (view) => {
         g.years.length ? hbars(g.years, "years-bars") : el("p", { class: "small muted", text: "None ask for a year above yours." }),
         g.years.length ? el("p", { class: "small muted", text: `${g.years.reduce((n, y) => n + y.count, 0)} of ${g.count} ask for a year above yours; the rest ask for your year or name none.` }) : null)];
     const head = `${intern ? "Internships" : "Jobs"} ${SET_HEAD[pick] || ""}` + on.map((f) => ` · ${f.label}`).join("");
-    fill(view, sources ? el("div", { class: "row toolbar" }, sources) : null, status,
+    fill(view, sent, sources ? el("div", { class: "row toolbar" }, sources) : null, status,
       el("div", { class: "ins-filters", testid: "ins-filters" },
         el("div", { class: "frow" }, el("span", { class: "flabel small muted", text: "Jobs" }), sets), facets),
       el("h2", { class: "ins-head", testid: "ins-head", text: head }), ...body);

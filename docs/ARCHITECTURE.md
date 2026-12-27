@@ -66,8 +66,8 @@ Job pool
   daily.py        what the homelab timers run. main() -> scan() (via step()), applications(), reminders() (the morning
                   message: morning(), its lines; record_hand_applications()), internships(); run_claude(); messages:
                   notify() / discord(), alert() (a problem, once a day each), later() (a line for the next morning).
-  insights.py     summarize(): pay, places, kinds of work, sheet statuses, for one set (SETS) narrowed by facets; text() for
-                  `nuauto insights`.
+  insights.py     summarize(): pay, places, kinds of work, sheet statuses, for one set (SETS) narrowed by facets;
+                  sent_over_time(): applications sent per day, week, month; text(), sent_text() for `nuauto insights`.
   web.py          Mark-done page (homelab, port 8765). link() signs URLs, Handler.do_GET (confirm) / do_POST; main() also
                   starts gui.serve_remote() when the homelab's page is on.
 Company-site agent
@@ -256,7 +256,7 @@ use headless Firefox on local pages or demo mode. Run it before pushing; CI runs
   test_web       Mark-done links (signatures; GET never changes the sheet)
   test_deploy    deploy.py on a throwaway git repo
   test_doctor_remote   doctor.check_remote_assist          test_health   health.py's checks
-  test_insights  Insights numbers, sets, facets, interview rate         test_selftest  `nuauto selftest`          test_setup  the wizard (onboard.py)
+  test_insights  Insights numbers, sets, facets, sent per period         test_selftest  `nuauto selftest`          test_setup  the wizard (onboard.py)
   test_intern    internship pool, postings.py (links, parsing, close dates, the network guard, fetch tries, redate),
                  short links, zshah101's format (as_listings, places, 30 days seen), the same job on several lists
                  (Workday requisitions, reworded titles, repeat openings on every list and their count, US citizens

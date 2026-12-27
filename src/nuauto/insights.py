@@ -14,9 +14,9 @@ import re
 import statistics
 import sys
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timedelta
 
-from nuauto import jobs
+from nuauto import config, jobs
 
 PAY_BUCKETS = [(0, 20, "< $20"), (20, 25, "$20–25"), (25, 30, "$25–30"), (30, 35, "$30–35"),
                (35, 40, "$35–40"), (40, 1e9, "$40+")]
@@ -193,6 +193,61 @@ def interview_rate(statuses):
     return {"interviews": n, "second": statuses["Interview 2"], "sent": sent, "percent": round(100 * n / sent) if sent else None}
 
 
+SENT_SHOWN = {"day": 14, "week": 4, "month": 3}  # sent_over_time: at least this many periods, empty ones before your first too
+
+
+def period_start(day, unit):
+    """The first day of the day / week / month `day` is in. Weeks are the weekly limit's own (local_config "week_start",
+    every 7 days, before it too), else Monday to Sunday."""
+    if unit == "day":
+        return day
+    if unit == "month":
+        return day.replace(day=1)
+    return day - timedelta(days=(day - config.WEEK_START).days % 7 if config.WEEK_START else day.weekday())
+
+
+def sent_over_time(tabs, today=None):
+    """How many applications you sent each day, week and month (my request, 2026-12-27). tabs: {"nuworks": rows,
+    "other": rows} (None: that tab can't be read). What counts is what counts toward the weekly limit (sheet.counted:
+    sent rows, by their Date; one being sent again keeps its first day; a withdrawn one doesn't count).
+    -> {"tabs": {key: how many, or None}, "undated": sent rows with no usable date (in no period), "week_day": the day
+    weeks start on, "periods": {unit: [{"start", "end", "nuworks", "other", "count"}]}}: oldest first, none left out, the
+    last one is the current one."""
+    from nuauto import sheet
+    today = today or date.today()
+    days, undated = {}, 0
+    for key, rows in tabs.items():
+        days[key] = Counter()
+        for r in rows or []:
+            if not sheet.counted(r):
+                continue
+            try:
+                day = datetime.strptime(r.date, sheet.DATE_FMT).date()
+            except ValueError:
+                day = None
+            if day and day <= today:
+                days[key][day] += 1
+            else:
+                undated += 1
+    first = min([d for c in days.values() for d in c] + [today])
+    periods = {}
+    for unit, least in SENT_SHOWN.items():
+        per = {key: Counter() for key in days}
+        for key, c in days.items():
+            for day, n in c.items():
+                per[key][period_start(day, unit)] += n
+        out, start, oldest = [], period_start(today, unit), period_start(first, unit)
+        end = today  # the current period ends today; the others the day before the next one
+        while start >= oldest or len(out) < least:
+            counts = {key: per[key][start] for key in days}
+            out.append({"start": start.isoformat(), "end": end.isoformat(), **counts, "count": sum(counts.values())})
+            end = start - timedelta(days=1)
+            start = period_start(end, unit)
+        periods[unit] = out[::-1]
+    return {"tabs": {key: None if rows is None else sum(days[key].values()) for key, rows in tabs.items()},
+            "undated": undated, "week_day": f"{period_start(today, 'week'):%A}", "periods": periods}
+
+
 def summarize(pool, details, rows, categories=None, today=None, id_of=None, scores=None, pick="pool", only=()):
     """Everything the Insights screen and `nuauto insights` show. pool: data/pool.json entries; details: {id: job
     data}; rows: sheet.Row list (or None when the sheet can't be read); categories: {id: category} for jobs the pool
@@ -266,6 +321,22 @@ def bar_lines(items, width=24):
             for i in items]
 
 
+def sent_text(s, weeks=8):
+    """The terminal's lines for sent_over_time: now, then the last weeks."""
+    if all(n is None for n in s["tabs"].values()):
+        return "Applications sent: can't read the sheet"
+    now = {unit: p[-1]["count"] for unit, p in s["periods"].items()}
+    label = lambda p: "{0:%b} {0.day}".format(date.fromisoformat(p["start"]))
+    out = [f"Applications sent: {now['day']} today, {now['week']} this week, {now['month']} this month",
+           f"  By week (from {s['week_day']})"]
+    out += bar_lines([{"label": label(p), "count": p["count"]} for p in s["periods"]["week"][-weeks:]])
+    out.append("  By month")
+    out += bar_lines([{"label": f"{date.fromisoformat(p['start']):%b %Y}", "count": p["count"]} for p in s["periods"]["month"]])
+    if s["undated"]:
+        out.append(f"  {s['undated']} more with no usable date in the sheet")
+    return "\n".join(out)
+
+
 def text(s):
     """The terminal version: short, one block per question."""
     out = []
@@ -315,13 +386,17 @@ def main(argv=None):
     def read(tab):
         try:
             return sheet.read_rows(sheet.open_other() if tab == "other" else sheet.open_worksheet())
+        except sheet.NoOtherTab:
+            return []
         except Exception as e:  # the pool numbers still work without the sheet
             print(f"(sheet's {tab} tab not read: {type(e).__name__}; pool numbers only)", file=sys.stderr)
             return None
-    print(text(collect(read("nuworks"))))
+    rows, other = read("nuworks"), read("other")
+    print(sent_text(sent_over_time({"nuworks": rows, "other": other})) + "\n")
+    print(text(collect(rows)))
     if intern.ENABLED:
         print(f"\n{intern.TERM} internships (the Other jobs tab)\n")
-        print(text(collect_intern(read("other"))))
+        print(text(collect_intern(other)))
 
 
 if __name__ == "__main__":
