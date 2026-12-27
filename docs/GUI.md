@@ -225,7 +225,12 @@ A question from a run (an unknown form field, an option to pick, "did it submit?
                  end from its screen (End, or the end question) leaves the lists at once (gui.closing_hide, CLOSING_FOR s
                  while it closes), here and on the linked laptop.
                  "At most" keeps what you typed. The menu's count is Approved + the assistant's rows + retries.
-  Insights       NUworks co-ops / "<term> internships" switch when internships are on (2026-10-16; remembered for the
+  Insights       First, Applications sent (2026-12-27, my request): today / this week / this month, and a bar per Day, Week or
+                 Month (remembered for the session; 14 days, 12 weeks or 12 months at a time, Earlier / Later for the rest),
+                 both sheet tabs together, co-ops and internships stacked; point at, tap or tab to a bar for its split. By the
+                 row's Date, what counts toward the weekly limit (sheet.counted; withdrawn ones don't); weeks are the limit's
+                 own (week_start), else Monday to Sunday. The switches below don't change it (insights.sent_over_time).
+                 Then a NUworks co-ops / "<term> internships" switch when internships are on (2026-10-16; remembered for the
                  session): each its own pool, applications and sheet tab (insights.collect / collect_intern). Where that
                  sheet tab stands (a status ring: arcs in an order checked for color-blind separation, every two neighbors
                  apart under each color-vision deficiency in light and dark, with a labeled legend; under it "Interviews: N of
@@ -588,6 +593,8 @@ API (JSON; all need the cookie; POSTs need X-NUauto: 1)
                              facet keys (only: a JSON list: "ma", "remote", "cat:<key>", "tag:<name>"; unknown ones dropped),
                              the chips (sets, facets), pool / applied as before, the sheet tab's statuses; source=intern:
                              the Summer internships and the Other jobs tab (when internships are on; the reply says source)
+  GET  /api/sent             applications sent per day, week, month: periods {day, week, month: [{start, end, nuworks, other,
+                             count}]} oldest first, tabs (each one's total; null: can't be read), undated, week_day, labels
   GET  /api/answers?bank=    entries + version (bank other: answers_other.json; bank long: {"long": [...], "words"}, read-only); POST /api/answers {"bank", "entries",
                              "version"}. answers.json entries carry nuworks_only; leave_blank is kept while empty
   GET  /api/settings         settings (no secrets; logins: {sites, new}, never a password); POST /api/settings {"resume_label", "week_start", "max_per_week", "accounts_email",

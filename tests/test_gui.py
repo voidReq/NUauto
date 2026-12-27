@@ -1161,6 +1161,42 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
         widths = page.eval_on_selector_all("[data-testid=where-bars] .hb-bar", "bs => bs.map(b => b.getBoundingClientRect().width)")
         assert widths and min(widths) > 0 and widths[0] == max(widths), widths
         assert "$" in page.inner_text("[data-testid=tile-pay]") and "of 8" in page.inner_text("[data-testid=tile-ma]")
+        # applications sent per day / week / month: both tabs, a bar per period, the last one the current one
+        over = get("/api/sent")
+        page.wait_for_selector("[data-testid=sent-bars]")
+        for unit in ("week", "month", "day"):
+            page.click(f"[data-testid=sent-{unit}]")
+            page.wait_for_selector(f"[data-testid=sent-{unit}][aria-pressed=true]")
+            shown = over["periods"][unit][-{"day": 14, "week": 12, "month": 12}[unit]:]
+            assert page.locator("[data-testid=sent-bars] .vb").count() == len(shown), unit
+            assert page.locator("[data-testid=sent-bars] .vb-n").all_inner_texts() == [str(p["count"] or "") for p in shown], unit
+            assert page.inner_text(f"[data-testid=sent-now-{unit}] b") == str(shown[-1]["count"])
+            assert f": {sum(p['count'] for p in shown)} sent" in page.inner_text("[data-testid=sent-line]")
+        heights = page.eval_on_selector_all("[data-testid=sent-bars] .vb-bar", "bs => bs.map(b => b.getBoundingClientRect().height)")
+        assert len(heights) == sum(1 for p in shown for k in ("nuworks", "other") if p[k]) and min(heights) > 5, heights
+        # a made-up answer with both tabs and 20 days: a bar's split, the days before (Earlier), a tab that can't be read
+        days = [{"start": f"2026-11-{n:02d}", "end": f"2026-11-{n:02d}", "nuworks": 2, "other": n % 2, "count": 2 + n % 2} for n in range(1, 21)]
+        made = {**over, "tabs": {"nuworks": 40, "other": 10}, "periods": {**over["periods"], "day": days}}
+        for tabs in ({"nuworks": 40, "other": 10}, {"nuworks": 40, "other": None}):
+            page.route("**/api/sent", lambda r: r.fulfill(json={**made, "tabs": tabs}))
+            page.click("[data-testid=nav-home]")
+            page.wait_for_selector("[data-testid=todo]")
+            page.click("[data-testid=nav-insights]")
+            page.wait_for_selector("[data-testid=sent-bars]")
+            if tabs["other"]:
+                assert page.locator("[data-testid=sent-legend] > span").count() == 2 and page.locator("[data-testid=sent-unread]").count() == 0
+                page.hover("[data-testid=sent-bars] .vb >> nth=12")  # Nov 19
+                assert page.inner_text("[data-testid=sent-line]").endswith(": 3 sent (2 NUworks co-ops, 1 Summer 2027 internships)")
+                assert page.is_disabled("[data-testid=sent-later]")
+                page.set_viewport_size({"width": 400, "height": 900})  # a phone: the bars stay apart
+                box = page.eval_on_selector_all("[data-testid=sent-bars] .vb-bar.nuworks", "bs => bs.map(b => { const r = b.getBoundingClientRect(); return [r.left, r.right]; })")
+                assert len(box) == 14 and all(a[1] < b[0] for a, b in zip(box, box[1:])), box
+                page.set_viewport_size({"width": 1200, "height": 900})
+                page.click("[data-testid=sent-earlier]")
+                assert page.locator("[data-testid=sent-bars] .vb").count() == 6 and page.is_disabled("[data-testid=sent-earlier]")
+            else:
+                assert "Summer 2027 internships" in page.inner_text("[data-testid=sent-unread]")
+            page.unroute("**/api/sent")
         # the sets of jobs (one at a time) and the tags narrowing them (several at once)
         assert page.locator("[data-testid=ins-sets] button").count() == len(ins["sets"])
         assert page.inner_text("[data-testid=ins-head]") == "Jobs in your pool"

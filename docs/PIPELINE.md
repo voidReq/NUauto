@@ -251,7 +251,7 @@ zshah101's has no such part and stays as it is); off saves false.
 INSIGHTS (insights.py; `nuauto insights`, the GUI's Insights): read-only pay, places and kinds of work for the pool and
 for sent rows (or one status of them), narrowed by tags (Massachusetts, a kind of work, your tags), co-ops and
 internships apart. Yearly pay of $1,000+ becomes hourly (2080 hours); anything not $10-$150
-an hour counts as not listed, never a guess.
+an hour counts as not listed, never a guess. Also how many applications you sent each day, week and month (both tabs).
 
 RESUME
 - The PDF at local_config.json resume_path: the GUI keeps the one you give it as local/resume.pdf (docs/GUI.md, YOUR
