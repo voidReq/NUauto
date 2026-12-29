@@ -212,6 +212,9 @@ try:
         page.goto(f"{ORIGIN}/#/settings/app")
         page.wait_for_selector("[data-testid=extras-settings] [data-testid=setup-discord-url], [data-testid=extras-settings] .chip")
         assert page.locator("[data-testid=btn-quit]").count() == 0 and page.locator("[data-testid=setup-launcher]").count() == 0
+        page.goto(f"{ORIGIN}/#/settings/applying")  # your files: where its copy is, no Open (it would open there, not here)
+        page.wait_for_selector("[data-testid=file-resume-path]")
+        assert page.locator("[data-testid=file-resume-open]").count() == 0
         page.goto(f"{ORIGIN}/#/settings/assistant")
         page.wait_for_selector("[data-testid=assistant-settings]")
         assert page.locator("[data-testid=pm-settings]").count() == 0

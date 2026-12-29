@@ -97,6 +97,20 @@ def open_browser(url, browser_tab=False):
             webbrowser.open(url)
 
 
+def open_file(path):
+    """Open a file in this computer's own app for it (a PDF viewer); False if the system couldn't. The opener answers at
+    once or stays for as long as the viewer does, so one still running after 2 s counts as opened."""
+    cmd = ["open", path] if sys.platform == "darwin" else ["xdg-open", path]
+    try:
+        proc = subprocess.Popen(cmd, env=system_env(), start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return proc.wait(timeout=2) == 0
+    except subprocess.TimeoutExpired:
+        return True
+    except OSError:
+        return False
+
+
 class _Quiet(webbrowser.BaseBrowser):
     """xdg-open with its output thrown away and none of the app's own settings."""
 

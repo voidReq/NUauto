@@ -2496,12 +2496,20 @@ def app_on(cfg):
 
 
 def files_post(body):
-    """Your resume or transcript, given to NUauto ({"kind", "data": the PDF in base64}, or {"kind", "remove": true}):
+    """Your resume or transcript, given to NUauto ({"kind", "data": the PDF in base64}, or {"kind", "remove": true};
+    {"kind", "open": true} only opens the one it has):
     kept in local/ (onboard.save_document) and pushed to the homelab at once, so it never uses the old one."""
     from nuauto import onboard
     kind = body.get("kind")
     if kind not in onboard.DOCUMENTS:
         raise Refused("Which file: resume or transcript?")
+    if body.get("open"):  # the file NUauto uses, never a path from the page; in this computer's PDF viewer (demo: only says so)
+        info = onboard.document_info(kind)
+        if not info:
+            raise Refused(f"NUauto has no {kind} yet.")
+        if not config.DEMO and not window.open_file(info["path"]):
+            raise Refused(f"Couldn't open it on this computer. It is at {info['path']}")
+        return {"opened": info["path"]}
     try:
         if body.get("remove"):
             onboard.remove_document(kind)

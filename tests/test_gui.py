@@ -269,6 +269,9 @@ try:
     with open(kept, "rb") as f:
         assert f.read() == demo_resume and os.stat(kept).st_mode & 0o777 == 0o600
     post("/api/files", {"kind": "resume", "remove": True}, expect=409)  # a resume is only ever replaced
+    assert given["files"]["resume"]["path"] == kept
+    assert post("/api/files", {"kind": "resume", "open": True, "path": "/etc/passwd"}) == {"opened": kept}  # only its own file
+    post("/api/files", {"kind": "transcript", "open": True}, expect=409)  # none yet
     tkept = os.path.join(STATE, "local", "transcript.pdf")
     given = post("/api/files", {"kind": "transcript", "data": b64(demo_resume)})
     assert given["settings"]["transcript_path"] == tkept and given["files"]["transcript"]["name"] == "transcript.pdf"
@@ -1615,6 +1618,13 @@ fetch("{target}", {{method: "POST", credentials: "include", body: {json.dumps(bo
 
         page.click("[data-testid=nav-settings]")
         page.wait_for_selector("[data-testid=check-google]")
+        # Settings > Applying > Your files: where the resume is, and Open (the transcript: none, so no path and no button)
+        page.click("[data-testid=settings-tab-applying]")
+        page.wait_for_selector("[data-testid=file-resume-path]")
+        assert page.inner_text("[data-testid=file-resume-path]") == get("/api/settings")["files"]["resume"]["path"]
+        page.click("[data-testid=file-resume-open]")
+        page.wait_for_selector("text=Opened in your PDF viewer.")
+        assert page.locator("[data-testid=file-transcript-open], [data-testid=file-transcript-path]").count() == 0
         # Settings > Password manager: off to start (no status chip), Use Bitwarden turns it on (saved; demo has no bw, so
         # Install it shows and Add / Import are greyed out), the status strip gets its chip, Stop using it hides it again.
         # No homelab in demo: no Assistant on your homelab card.

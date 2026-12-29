@@ -2682,10 +2682,13 @@ screens.settings = async (view) => {
       try { d = await sendPdf(kind, file); toast(done); pollHealth(); draw(); } catch (e) { fail(e); }
     };
     const part = (kind, title, help, done) => el("div", { class: "stack", testid: `file-${kind}` },
-      el("div", { class: "row between" }, el("div", {}, el("b", { text: title }), el("div", { class: "small muted", testid: `file-${kind}-now`, text: pdfLine(d.files[kind]) })),
+      el("div", { class: "row between" }, el("div", {}, el("b", { text: title }), el("div", { class: "small muted", testid: `file-${kind}-now`, text: pdfLine(d.files[kind]) }),
+        d.files[kind] ? el("div", { class: "small muted break", testid: `file-${kind}-path`, text: d.files[kind].path }) : null),
+        el("div", { class: "row" }, !here && d.files[kind] ? el("button", { class: "btn small", text: "Open", "aria-label": `Open ${kind}`, testid: `file-${kind}-open`,
+          onclick: async () => { try { await api.post("/api/files", { kind, open: true }); toast("Opened in your PDF viewer."); } catch (e) { fail(e); } } }) : null,
         !here && kind === "transcript" && d.files.transcript ? el("button", { class: "btn small ghost", text: "Remove", testid: "file-transcript-remove",
           onclick: () => confirmBox("Remove your transcript?", "The assistant then has none to upload (on your homelab too).", "Remove", async () => {
-            try { d = await api.post("/api/files", { kind, remove: true }); toast("Transcript removed."); draw(); } catch (e) { fail(e); } }) }) : null),
+            try { d = await api.post("/api/files", { kind, remove: true }); toast("Transcript removed."); draw(); } catch (e) { fail(e); } }) }) : null)),
       el("span", { class: "muted small", text: help }),
       here ? null : pdfDrop(`file-${kind}-drop`, d.files[kind] ? "Drop a new PDF here, or" : "Drop the PDF here, or", give(kind, done)));
     return el("div", { class: "card stack", testid: "files-settings" }, el("h2", { text: "Your files" }),

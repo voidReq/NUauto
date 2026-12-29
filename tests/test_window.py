@@ -5,6 +5,7 @@ Run: python test_window.py
 import os
 import subprocess
 import sys
+import tempfile
 
 from nuauto import assist
 from nuauto import cli
@@ -83,7 +84,6 @@ for code, state in ((0, "done"), (3, "failed")):
 
 # ---- the Google logins open the browser with its output thrown away (Linux; your own $BROWSER wins)
 if sys.platform.startswith("linux"):
-    import tempfile  # noqa: E402
     with tempfile.TemporaryDirectory() as d:
         fake = os.path.join(d, "xdg-open")
         with open(fake, "w") as f:
@@ -102,6 +102,22 @@ if sys.platform.startswith("linux"):
                            env=env | {"BROWSER": "true"}, capture_output=True, text=True, timeout=60)
         assert "_Quiet" not in r.stdout, r.stdout
 
+# ---- open_file: the system's opener gets the path; one that fails or isn't there says so (your files' Open)
+with tempfile.TemporaryDirectory() as d:
+    opener = os.path.join(d, "open" if sys.platform == "darwin" else "xdg-open")
+    old_path = os.environ["PATH"]
+    try:
+        os.environ["PATH"] = d
+        assert window.open_file("/x/my resume.pdf") is False  # no opener
+        for code, ok in ((0, True), (3, False)):
+            with open(opener, "w") as f:
+                f.write(f'#!/bin/sh\necho "$1" > "{d}/got"\nexit {code}\n')
+            os.chmod(opener, 0o755)
+            assert window.open_file("/x/my resume.pdf") is ok
+            assert open(os.path.join(d, "got")).read() == "/x/my resume.pdf\n"
+    finally:
+        os.environ["PATH"] = old_path
+
 # ---- the GTK helper runs with the system's python3 and only says yes or no (no window in a check)
 py = window.system_python()
 if py:
@@ -117,7 +133,6 @@ assert cli.playwright_cli(["--version"]) == 0
 # (a bash window doesn't load nvm), and bw, a node script, finds node there
 import shlex  # noqa: E402
 import subprocess  # noqa: E402
-import tempfile  # noqa: E402
 home = tempfile.mkdtemp()
 nvm = os.path.join(home, ".nvm", "versions", "node", "v24.0.0", "bin")
 os.makedirs(nvm)
