@@ -606,7 +606,7 @@ API (JSON; all need the cookie; POSTs need X-NUauto: 1)
                              auto, auto_tabs, hours, slots, review_url}, where, homelab (the laptop: onboard.homelab_link)
                              and (the homelab) devices, this
   POST /api/files            {"kind": "resume" | "transcript", "data": the PDF in base64} or {"kind", "remove": true}
-                             (transcript only) -> settings; up to 10 MB (the only request over 2 MB); the homelab: 409
+                             (transcript only) -> settings; {"kind", "open": true}: opens it in the PDF viewer -> {"opened"}; up to 10 MB (the only request over 2 MB); the homelab: 409
   POST /api/logins/export    Bitwarden's import file of the logins not exported yet ({"every": true}: all) -> {"path", "count"}
   GET  /api/setup            wizard steps; POST /api/setup {"action": ack|client_upload|client_downloads|
                              sheet_create|sheet_link|resume_set (a path it found: copied in)|labels_read|label_set|terms_read|
@@ -625,6 +625,9 @@ YOUR FILES (2026-10-20, my request: "a way to upload a resume and a transcript i
   removed transcript is deleted there too), not at the next push. The transcript goes only with remote_assist (only the
   assistant there uses it). Both pages show each file's name, size and when it changed (rsync keeps that time).
   The homelab's page shows the copies it has and can't change them.
+- (2026-12-29, my request) Each file shows its full path (each page: the path on its own machine), and the laptop's
+  Open shows it in your PDF viewer (window.open_file; only the file NUauto uses, never a path the page sends). The
+  homelab's page has no Open; in demo mode nothing really opens.
 - (2026-11-03, my request) The laptop's card says how the last copy went (gui.files_push / DOC_PUSH, since this window
   started): copying (the page asks again every 2 s), copied N min ago, or couldn't reach the homelab (then the next
   sync, e.g. `nuauto status`, sends it), and that the transcript stays on the laptop without remote_assist.

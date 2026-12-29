@@ -309,12 +309,12 @@ def remove_document(kind):
 
 
 def document_info(kind):
-    """The PDF this machine uses ({name, size, modified}) or None. On the homelab: the copy the laptop pushed."""
+    """The PDF this machine uses ({name, path, size, modified}) or None. On the homelab: the copy the laptop pushed."""
     path = config.RESUME_PATH if kind == "resume" else config.TRANSCRIPT_PATH
     if not os.path.isfile(path):
         return None
     st = os.stat(path)
-    return {"name": os.path.basename(path), "size": st.st_size,
+    return {"name": os.path.basename(path), "path": os.path.abspath(path), "size": st.st_size,
             "modified": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="minutes")}
 
 
